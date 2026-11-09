@@ -22,3 +22,17 @@ This is geographic source data, distinct from the repository's software license.
 The viewer displays its attribution. Geometry is an approximation from available
 tags, with no terrain or photographic facade textures. A default height is not a
 measurement. The current parser omits courtyard relations and reports the count.
+
+## Exporting the built scene
+
+`-export` writes the extruded scene as a Wavefront OBJ file and exits without
+opening a terminal or a GPU device:
+
+    go -C examples run ./cityview3d -export /tmp/flatiron.obj
+
+It works with `-file` and `-osm` too. The file has one object per building
+(`building <osm id>`), a `ground` quad and `roads` polylines, in east/north/up
+meters about the center of the bounds, with the viewer's vertex colors. The
+output is the same bytes on every run for the same source, and its header
+carries the attribution above; anything redistributing the file must keep it.
+nt3d's toon demo embeds an export of the bundled neighborhood.

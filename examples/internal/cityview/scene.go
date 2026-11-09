@@ -8,6 +8,11 @@ import (
 	"nimbleterminal.dev/ntmaps/internal/city"
 )
 
+var (
+	groundColor = color.RGBA{46, 57, 63, 255}
+	roadColor   = color.RGBA{99, 119, 130, 255}
+)
+
 type citySeries struct{ geometry chart.Geometry }
 
 func (citySeries) Name() string                                     { return "city" }
@@ -21,7 +26,7 @@ func geometry(scene city.Scene) chart.Geometry {
 		g.Bounds.Include(v.Position)
 	}
 	for _, p := range scene.Ground {
-		vertex(p, city.Vec3{Z: 1}, color.RGBA{46, 57, 63, 255})
+		vertex(p, city.Vec3{Z: 1}, groundColor)
 	}
 	g.Indices = []uint32{0, 1, 2, 0, 2, 3}
 	for _, b := range scene.Buildings {
@@ -35,7 +40,7 @@ func geometry(scene city.Scene) chart.Geometry {
 	}
 	for _, road := range scene.Roads {
 		for _, p := range road {
-			g.Lines = append(g.Lines, chart.Vertex{Position: vector(p), Color: color.RGBA{99, 119, 130, 255}})
+			g.Lines = append(g.Lines, chart.Vertex{Position: vector(p), Color: roadColor})
 		}
 	}
 	return g

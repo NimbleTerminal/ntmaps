@@ -376,6 +376,7 @@ be complete, not clipped. A single live neighborhood fetch is explicit:
 ```sh
 ./bin/ntmaps-cityview3d -osm -lat 40.7415 -lon -73.989 -radius 200
 ./bin/ntmaps-cityview3d -snapshot /tmp/city.png
+./bin/ntmaps-cityview3d -export /tmp/city.obj
 ```
 
 The helpers live in [`internal/city`](internal/city/README.md), with no rendering

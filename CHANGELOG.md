@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `cityview3d -export city.obj` writes the built neighborhood as a Wavefront
+  OBJ file (one object per building, a ground quad and road polylines, in
+  meters with vertex colors) and exits without opening a terminal. The output
+  is reproducible byte for byte and carries the OpenStreetMap attribution.
 - Add native Go fuzz targets for PMTiles archives, directories, tile ids and
   the writer round trip; GeoJSON and GPX reading; OSM JSON decoding and scene
   building; HTTP cache freshness; tile coverage; bounds fitting; and path

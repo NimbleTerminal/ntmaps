@@ -78,6 +78,7 @@ func run() error {
 	renderer := flag.String("renderer", "gpu", "renderer: gpu or software")
 	mediumFlag := flag.String("medium", "direct", "Kitty transport: direct or shm")
 	snapshot := flag.String("snapshot", "", "save a 1280x720 PNG and exit without opening a terminal")
+	export := flag.String("export", "", "write the built scene as a Wavefront OBJ file and exit without opening a terminal")
 	flag.Parse()
 	if *live && *file != "" {
 		return fmt.Errorf("choose -osm or -file")
@@ -108,6 +109,21 @@ func run() error {
 	}
 	if len(scene.Buildings) == 0 {
 		return fmt.Errorf("no supported building footprints in this source")
+	}
+	if *export != "" {
+		f, err := os.Create(*export)
+		if err != nil {
+			return err
+		}
+		err = cityview.WriteOBJ(f, d, scene)
+		if closeErr := f.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "%s: %d buildings, %d road segments\n", *export, len(scene.Buildings), len(scene.Roads))
+		return nil
 	}
 	pane, err := cityview.New(d, scene, mode, medium)
 	if err != nil {
