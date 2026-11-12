@@ -1,7 +1,7 @@
 package main
 
 import (
-	"nimbleterminal.dev/ntmaps/internal/city"
+	"nimbleterminal.dev/ntmaps/city"
 	"testing"
 )
 

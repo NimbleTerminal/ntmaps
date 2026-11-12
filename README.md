@@ -379,8 +379,9 @@ be complete, not clipped. A single live neighborhood fetch is explicit:
 ./bin/ntmaps-cityview3d -export /tmp/city.obj
 ```
 
-The helpers live in [`internal/city`](internal/city/README.md), with no rendering
-dependencies or public API commitment. The Tea pane and chart adapter are shared
+The public [`city`](city/README.md) package uses only the standard library and
+provides projection, building meshes and footprints, street semantics, spatial
+queries, Overpass downloads, and offline JSON compaction. The Tea pane and chart adapter are shared
 by this development viewer and the explorer in `examples/internal/cityview`. The
 standalone viewer remains native; the explorer is included in the browser site. The bundled data's source and
 attribution are recorded in [examples/cityview3d/DATA.md](examples/cityview3d/DATA.md).

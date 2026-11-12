@@ -1,4 +1,4 @@
-// cityview3d is an experimental neighborhood viewer backed by internal/city.
+// cityview3d is an experimental neighborhood viewer backed by city.
 package main
 
 import (
@@ -15,9 +15,9 @@ import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	chart "github.com/NimbleMarkets/ntcharts3d"
+	"nimbleterminal.dev/ntmaps/city"
 	"nimbleterminal.dev/ntmaps/examples/internal/cityview"
 	"nimbleterminal.dev/ntmaps/examples/internal/demorun"
-	"nimbleterminal.dev/ntmaps/internal/city"
 	picture "nimbleterminal.dev/ntpicture"
 )
 
@@ -65,7 +65,7 @@ func load(file string, live bool, bounds city.Bounds) (city.Dataset, error) {
 	if metadata.Bounds.Validate() == nil {
 		bounds = metadata.Bounds
 	}
-	d, err := city.Decode(bytes.NewReader(raw), bounds)
+	d, err := city.DecodeWithBounds(bytes.NewReader(raw), bounds)
 	d.Name = name
 	return d, err
 }

@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"nimbleterminal.dev/ntmaps/internal/city"
+	"nimbleterminal.dev/ntmaps/city"
 )
 
 const maxCacheBytes = 32 << 20

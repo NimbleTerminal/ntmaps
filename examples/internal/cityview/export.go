@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"nimbleterminal.dev/ntmaps/internal/city"
+	"nimbleterminal.dev/ntmaps/city"
 )
 
 // WriteOBJ writes a built scene as Wavefront OBJ for use outside ntmaps: one

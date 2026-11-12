@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	nt3dmesh "nimbleterminal.dev/nt3d/mesh"
-	"nimbleterminal.dev/ntmaps/internal/city"
+	"nimbleterminal.dev/ntmaps/city"
 )
 
 func bundledOBJ(t *testing.T) ([]byte, city.Scene) {

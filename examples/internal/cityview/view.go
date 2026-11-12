@@ -8,7 +8,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"image/color"
 	"math"
-	"nimbleterminal.dev/ntmaps/internal/city"
+	"nimbleterminal.dev/ntmaps/city"
 	picture "nimbleterminal.dev/ntpicture"
 )
 

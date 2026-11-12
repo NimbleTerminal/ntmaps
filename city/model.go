@@ -1,5 +1,5 @@
-// Package city is experimental scaffolding for geographic building scenes.
-// It has no terminal or renderer dependencies. Its API is intentionally internal.
+// Package city decodes geographic city data and builds local meter-space geometry.
+// It depends only on the standard library.
 package city
 
 import (
@@ -12,14 +12,22 @@ import (
 const earthRadius = 6378137.0
 
 // Coordinate uses degrees. Scenes use a local east/north/up frame in meters.
-type Coordinate struct{ Lat, Lon float64 }
+type Coordinate struct {
+	Lat float64 `json:"lat"`
+	Lon float64 `json:"lon"`
+}
 
 func (p Coordinate) Valid() bool {
 	return finite(p.Lat) && finite(p.Lon) && math.Abs(p.Lat) <= 85 && math.Abs(p.Lon) <= 180
 }
 func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 
-type Bounds struct{ South, West, North, East float64 }
+type Bounds struct {
+	South float64 `json:"south"`
+	West  float64 `json:"west"`
+	North float64 `json:"north"`
+	East  float64 `json:"east"`
+}
 
 func (b Bounds) Validate() error {
 	if !(Coordinate{b.South, b.West}).Valid() || !(Coordinate{b.North, b.East}).Valid() || b.North <= b.South || b.East <= b.West {
@@ -31,8 +39,8 @@ func (b Bounds) Center() Coordinate {
 	return Coordinate{(b.South + b.North) / 2, (b.West + b.East) / 2}
 }
 func Around(center Coordinate, radius float64) (Bounds, error) {
-	if !center.Valid() || !finite(radius) || radius < 25 || radius > 500 {
-		return Bounds{}, fmt.Errorf("city: radius must be 25..500 meters at a valid latitude/longitude")
+	if !center.Valid() || !finite(radius) || radius <= 0 {
+		return Bounds{}, fmt.Errorf("city: radius must be positive meters at a valid latitude/longitude")
 	}
 	lat := radius / earthRadius * 180 / math.Pi
 	lon := lat / math.Cos(center.Lat*math.Pi/180)
@@ -87,7 +95,7 @@ func meters(s string) (float64, bool) {
 	}
 	v, e := strconv.ParseFloat(s, 64)
 	v *= factor
-	return v, e == nil && finite(v) && v >= 0 && v <= 1000
+	return v, e == nil && finite(v) && v >= 0
 }
 func positive(s string) (float64, bool) {
 	v, e := strconv.ParseFloat(strings.TrimSpace(s), 64)
@@ -125,7 +133,17 @@ type Building struct {
 	Tags      map[string]string
 	Part      bool
 }
-type Road struct{ Points []Coordinate }
+
+// Road preserves source order, except oneway=-1 is reversed to travel direction.
+// NodeIDs parallels Points when available. Width is meters (zero if unspecified).
+type Road struct {
+	ID, Name, Highway string
+	OneWay            bool
+	Width             float64
+	Points            []Coordinate
+	NodeIDs           []int64
+	Tags              map[string]string
+}
 type Dataset struct {
 	Name, Attribution             string
 	Bounds                        Bounds

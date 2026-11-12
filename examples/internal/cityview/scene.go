@@ -5,7 +5,7 @@ import (
 
 	chart "github.com/NimbleMarkets/ntcharts3d"
 	m3 "nimbleterminal.dev/nt3d/math"
-	"nimbleterminal.dev/ntmaps/internal/city"
+	"nimbleterminal.dev/ntmaps/city"
 )
 
 var (

@@ -3,6 +3,7 @@ package city
 import (
 	"fmt"
 	"image/color"
+	"maps"
 	"math"
 )
 
@@ -16,9 +17,12 @@ type Mesh struct {
 	Indices  []uint32
 }
 type Volume struct {
-	ID     string
-	Height Height
-	Mesh   Mesh
+	ID, Name  string
+	Tags      map[string]string
+	Footprint []Vec3
+	Min, Max  Vec3
+	Height    Height
+	Mesh      Mesh
 }
 type Issue struct{ ID, Reason string }
 type Stats struct{ Recorded, Levels, Default, Superseded int }
@@ -26,7 +30,12 @@ type Scene struct {
 	Projection Projection
 	Ground     [4]Vec3
 	Buildings  []Volume
-	Roads      [][]Vec3
+	Roads      [][]Vec3 // All clipped highway segments, for rendering.
+	Driveable  []Way
+	Footways   []Way
+	Sidewalks  []Way
+	Plazas     []Way
+	Crosswalks []Way
 	Issues     []Issue
 	Stats      Stats
 	Min, Max   Vec3
@@ -45,6 +54,43 @@ func (s Scene) Normalize(p Vec3) Vec3 {
 // Build compiles immutable meshes once, outside camera updates. Explicit heights
 // are orange, floor estimates blue, defaults gray. Flat roofs preserve total height.
 func Build(d Dataset, policy HeightPolicy) (Scene, error) {
+	return BuildWithOptions(d, policy, BuildOptions{})
+}
+
+// BuildOptions budgets input ways and emitted building geometry. Zero fields
+// select defaults; negative or nonfinite values are invalid. MaxHeight clamps
+// resolved heights in meters. SynthesizeSidewalks adds approximate parallel paths.
+type BuildOptions struct {
+	MaxBuildings, MaxRoads, MaxTriangles int
+	MaxHeight                            float64
+	SynthesizeSidewalks                  bool
+}
+
+func (o BuildOptions) defaults() (BuildOptions, error) {
+	if o.MaxBuildings < 0 || o.MaxRoads < 0 || o.MaxTriangles < 0 || !finite(o.MaxHeight) || o.MaxHeight < 0 {
+		return o, fmt.Errorf("city: invalid build limits")
+	}
+	if o.MaxBuildings == 0 {
+		o.MaxBuildings = 2000
+	}
+	if o.MaxRoads == 0 {
+		o.MaxRoads = 4000
+	}
+	if o.MaxTriangles == 0 {
+		o.MaxTriangles = 200000
+	}
+	if o.MaxHeight == 0 {
+		o.MaxHeight = 1000
+	}
+	return o, nil
+}
+
+// BuildWithOptions builds a scene with explicit resource budgets.
+func BuildWithOptions(d Dataset, policy HeightPolicy, options BuildOptions) (Scene, error) {
+	options, err := options.defaults()
+	if err != nil {
+		return Scene{}, err
+	}
 	s := Scene{Projection: Projection{d.Bounds.Center()}}
 	if err := d.Bounds.Validate(); err != nil {
 		return s, err
@@ -52,10 +98,10 @@ func Build(d Dataset, policy HeightPolicy) (Scene, error) {
 	if err := policy.Validate(); err != nil {
 		return s, err
 	}
-	if len(d.Buildings) > 2000 {
+	if len(d.Buildings) > options.MaxBuildings {
 		return s, fmt.Errorf("city: too many buildings")
 	}
-	if len(d.Roads) > 4000 {
+	if len(d.Roads) > options.MaxRoads {
 		return s, fmt.Errorf("city: too many roads")
 	}
 	west, south := s.Projection.Project(Coordinate{d.Bounds.South, d.Bounds.West})
@@ -106,6 +152,10 @@ func Build(d Dataset, policy HeightPolicy) (Scene, error) {
 			continue
 		}
 		h := policy.Resolve(b.Tags)
+		h.Top = min(h.Top, options.MaxHeight)
+		if h.Base >= h.Top {
+			h.Base = 0
+		}
 		c := color.RGBA{151, 161, 172, 255}
 		switch h.Source {
 		case HeightTag:
@@ -117,17 +167,25 @@ func Build(d Dataset, policy HeightPolicy) (Scene, error) {
 		default:
 			s.Stats.Default++
 		}
-		mesh := extrude(ring, indices, h, c)
-		triangles += len(mesh.Indices) / 3
-		if triangles > 200000 {
-			return Scene{}, fmt.Errorf("city: scene exceeds 200000 triangles")
+		count := 2*len(indices)/3 + 2*len(ring)
+		if count > options.MaxTriangles-triangles {
+			return Scene{}, fmt.Errorf("city: scene exceeds %d triangles", options.MaxTriangles)
 		}
+		triangles += count
+		mesh := extrude(ring, indices, h, c)
 		for _, v := range mesh.Vertices {
 			p := v.Position
 			s.Min = Vec3{min(s.Min.X, p.X), min(s.Min.Y, p.Y), min(s.Min.Z, p.Z)}
 			s.Max = Vec3{max(s.Max.X, p.X), max(s.Max.Y, p.Y), max(s.Max.Z, p.Z)}
 		}
-		s.Buildings = append(s.Buildings, Volume{b.ID, h, mesh})
+		lo, hi := Vec3{ring[0].X, ring[0].Y, h.Base}, Vec3{ring[0].X, ring[0].Y, h.Top}
+		for _, p := range ring {
+			lo.X = min(lo.X, p.X)
+			lo.Y = min(lo.Y, p.Y)
+			hi.X = max(hi.X, p.X)
+			hi.Y = max(hi.Y, p.Y)
+		}
+		s.Buildings = append(s.Buildings, Volume{ID: b.ID, Name: b.Tags["name"], Tags: maps.Clone(b.Tags), Footprint: ring, Min: lo, Max: hi, Height: h, Mesh: mesh})
 	}
 	for _, road := range d.Roads {
 		if len(road.Points) > 512 {
@@ -141,10 +199,21 @@ func Build(d Dataset, policy HeightPolicy) (Scene, error) {
 			ax, ay := s.Projection.Project(a)
 			bx, by := s.Projection.Project(b)
 			if a, b, ok := clipLine(Vec3{ax, ay, 0}, Vec3{bx, by, 0}, west, south, east, north); ok {
-				if len(s.Roads) >= 50000 {
-					return Scene{}, fmt.Errorf("city: scene exceeds 50000 road segments")
+				if a == b {
+					continue
 				}
 				s.Roads = append(s.Roads, []Vec3{a, b})
+				ids := []int64{0, 0}
+				if len(road.NodeIDs) == len(road.Points) {
+					if math.Hypot(a.X-ax, a.Y-ay) < 1e-8 {
+						ids[0] = road.NodeIDs[i-1]
+					}
+					if math.Hypot(b.X-bx, b.Y-by) < 1e-8 {
+						ids[1] = road.NodeIDs[i]
+					}
+				}
+				way := Way{ID: road.ID, Name: road.Name, Highway: road.Highway, OneWay: road.OneWay, Width: road.Width, Points: []Vec3{a, b}, NodeIDs: ids, Tags: maps.Clone(road.Tags)}
+				s.addWay(way, options.SynthesizeSidewalks)
 			}
 		}
 	}

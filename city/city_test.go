@@ -121,7 +121,7 @@ func TestDecodeAndRejectUnsupportedSource(t *testing.T) {
  {"type":"way","id":12,"nodes":[1,2,3,1],"tags":{"building":"yes"}},
  {"type":"relation","id":20,"members":[{"type":"way","ref":12}],"tags":{"building":"yes","type":"multipolygon"}}
  ]}`
-	d, err := Decode(strings.NewReader(source), bounds)
+	d, err := DecodeWithBounds(strings.NewReader(source), bounds)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestDecodeAndRejectUnsupportedSource(t *testing.T) {
 		t.Fatalf("unexpected decode: %+v", d)
 	}
 	for _, bad := range []string{`{}`, `{"remark":"query timed out","elements":[]}`, `{"elements":`} {
-		_, err := Decode(strings.NewReader(bad), bounds)
+		_, err := DecodeWithBounds(strings.NewReader(bad), bounds)
 		// Empty documents are valid but contain no buildings; partial queries aren't.
 		if bad != "{}" && err == nil {
 			t.Fatal("incomplete source accepted")

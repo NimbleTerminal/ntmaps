@@ -1,0 +1,121 @@
+# City geometry
+
+Import `nimbleterminal.dev/ntmaps/city` for OSM decoding, local projection,
+building extrusion, street geometry, and footprint queries. The package uses
+only the Go standard library. Rendering adapters remain in
+`examples/internal/cityview`.
+
+```go
+data, err := city.Decode(reader) // reads the document's bounds
+if err != nil {
+    return err
+}
+scene, err := city.BuildWithOptions(data, city.DefaultHeightPolicy(), city.BuildOptions{
+    MaxBuildings: 10000,
+    MaxRoads:     20000,
+    MaxTriangles: 1000000,
+    MaxHeight:    1500,
+})
+if err != nil {
+    return err
+}
+blocked := scene.InsideBuilding(city.Vec3{X: 10, Y: 20}, 0.5)
+_ = blocked
+```
+
+Coordinates are latitude/longitude degrees. `Around(center, radius)` accepts a
+positive radius in meters; bounds must remain within ±85° latitude and may not
+cross the antimeridian. `Projection{Origin}.Project` and `Unproject` convert
+between geographic coordinates and local east/north meters. Z is up, relative
+to flat ground. The projection is intended for neighborhoods.
+
+## Sources and offline extracts
+
+`Decode` accepts OSM Map API node references or full Overpass way geometry.
+Its JSON document must include
+`"bounds":{"south":40.74,"west":-73.991,"north":40.743,"east":-73.987}`.
+Use `DecodeWithBounds(reader, bounds)` to supply or override bounds.
+
+`Client.Fetch(ctx, bounds)` retains the small-area editing Map API provider,
+limited to a 1.5 km neighborhood and a 25-second deadline.
+`Client.FetchOverpass(ctx, bounds)` explicitly selects Overpass for larger
+extracts, with a 60-second server query budget and a 90-second client deadline.
+It selects building/building-part ways, highway ways, and building relations,
+then recurses to their ways and nodes using
+[Overpass QL](https://wiki.openstreetmap.org/wiki/Overpass_API/Overpass_QL).
+Set `HTTP`, `Endpoint` (Map API), or `OverpassEndpoint` to customize the client.
+There are no retries or automatic fetches on movement.
+
+`CompactJSON(reader, bounds)` removes unrelated elements, unreferenced nodes,
+and editing metadata. It preserves city tags, relation roles, and referenced
+members, and embeds bounds for a later `Decode` or `//go:embed`.
+Bounds describe the scene, not a geographic filtering operation: full
+footprints and way geometry remain intact. Attribute OSM data to
+© OpenStreetMap contributors (ODbL); `Dataset.Attribution` supplies this text.
+
+Decoding is capped at 64 MiB, but does not impose building/road counts or
+silently truncate roads. Build budgets apply separately.
+
+## Buildings and queries
+
+Height resolution prefers `height`, then `building:levels` plus roof estimates,
+then the policy default (3 meters per floor, 9 meters per building).
+`Height.Source` retains the provenance. `MaxHeight` clamps the resolved top;
+a base at or above that top resets to ground.
+
+`Volume` retains ID, Name, copied Tags, the cleaned counterclockwise Footprint
+(without a duplicated closing point, Z=0), its three-dimensional Min/Max AABB,
+Height, and Mesh. Concave simple rings and either input winding are supported.
+Building parts take precedence over containing outlines. Roofs remain flat.
+
+`PolygonContains` includes polygon boundaries. `Scene.InsideBuilding` tests
+footprint containment and Euclidean wall clearance in XY, ignoring Z even for
+raised parts. A positive margin expands the collision region; negative margins
+act as zero. This linear scan is suitable for placing objects or building a
+navigation grid; it is not a spatial index.
+
+## Streets
+
+`Dataset.Roads` retains ID, Name, Highway, OneWay, Width (meters), Tags, and
+NodeIDs alongside geographic Points. An unspecified width is zero.
+`oneway=-1` reverses points and IDs into travel direction.
+
+`Scene.Roads` remains all clipped two-point highway segments for rendering.
+Categorized projected `Way` segments are available as `Driveable`, `Footways`,
+`Sidewalks`, `Plazas`, and `Crosswalks`:
+
+- Common motor-road highway classes enter Driveable.
+- Footways and paths/steps enter Footways; `footway=sidewalk` enters Sidewalks.
+- `highway=pedestrian` enters Plazas; these are boundary segments, not filled areas.
+- `footway=crossing` (on a footway) or `highway=crossing` enters Crosswalks.
+- Living streets enter both Driveable and Footways.
+
+Categories describe highway classes; access restrictions remain in Tags for
+callers to interpret. Each segment retains its way metadata and aligned node
+IDs. A clipped or unknown endpoint has ID zero; only nonzero IDs should be
+used to weld intersection graphs.
+
+`SynthesizeSidewalks(roads)`, also enabled by the BuildOptions flag, creates
+approximate two-meter sidewalks parallel to roads (six-meter road width when
+missing). Synthetic paths carry no real OSM node IDs. They do not join corners,
+avoid obstacles, or establish access rights.
+`BuildRibbonMesh(segments, width, zLift, color)` creates upward-facing quads
+with butt caps for rendering polylines; it does not join corners.
+
+## Budgets and remaining limits
+
+`Build` uses default budgets. `BuildWithOptions` accepts MaxBuildings (2,000),
+MaxRoads (4,000), MaxTriangles (200,000 building triangles), and MaxHeight
+(1,000 meters). Zero selects the default; negative/nonfinite limits fail.
+Count budgets fail rather than truncate. Standalone ribbon meshes are outside
+the building triangle budget.
+
+Ways are limited to 512 source points. Building footprints must be closed,
+simple rings. Missing nodes, malformed ways, and unsupported building
+relations are recorded through skipped counts or Scene.Issues.
+Courtyards/multipolygon relations and their member building ways are still
+omitted; compaction preserves them for future support. Terrain, roof forms,
+and full polygon topology are not implemented.
+
+Scenes are caller-owned; treat them as immutable when shared with a renderer.
+Scene.Scale and Normalize provide uniform centering for chart adapters.

@@ -40,12 +40,9 @@ func FuzzDecodeBuild(f *testing.F) {
 		if len(data) > maxFuzzSource {
 			return
 		}
-		d, err := Decode(bytes.NewReader(data), fuzzBounds)
+		d, err := DecodeWithBounds(bytes.NewReader(data), fuzzBounds)
 		if err != nil {
 			return
-		}
-		if len(d.Buildings) > 2000 || len(d.Roads) > 4000 {
-			t.Fatalf("%d buildings and %d roads over the source limits", len(d.Buildings), len(d.Roads))
 		}
 		for _, b := range d.Buildings {
 			n := len(b.Footprint)
