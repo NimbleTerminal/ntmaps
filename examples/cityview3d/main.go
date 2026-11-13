@@ -29,12 +29,12 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-func load(file string, live bool, bounds city.Bounds) (city.Dataset, error) {
+func load(file string, live bool, bounds city.Bounds, client city.Client) (city.Dataset, error) {
 	if live {
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer cancel()
-		fmt.Fprintln(os.Stderr, "Loading one neighborhood from OpenStreetMap…")
-		d, err := (city.Client{}).Fetch(ctx, bounds)
+		fmt.Fprintln(os.Stderr, "Loading one neighborhood…")
+		d, err := client.Fetch(ctx, bounds)
 		d.Name = "OpenStreetMap neighborhood"
 		return d, err
 	}
@@ -70,8 +70,9 @@ func load(file string, live bool, bounds city.Bounds) (city.Dataset, error) {
 	return d, err
 }
 func run() error {
+	geoURL := flag.String("geo-url", demorun.GeoURL(), "NTCloud geo service root (ending in /v1/geo)")
 	file := flag.String("file", "", "local OSM Map/Overpass JSON file (optional bounds object)")
-	live := flag.Bool("osm", false, "download one small OSM neighborhood instead of using bundled data")
+	live := flag.Bool("osm", false, "download one small OSM neighborhood via NTCloud instead of using bundled data")
 	lat := flag.Float64("lat", 40.7415, "live/file center latitude")
 	lon := flag.Float64("lon", -73.989, "live/file center longitude")
 	radius := flag.Float64("radius", 200, "live/file neighborhood radius in meters (25..500)")
@@ -99,7 +100,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	d, err := load(*file, *live, bounds)
+	d, err := load(*file, *live, bounds, demorun.NeighborhoodClient(*geoURL))
 	if err != nil {
 		return err
 	}

@@ -19,7 +19,7 @@ import (
 
 func fixture(t *testing.T) *model {
 	t.Helper()
-	l, err := newLoader("", true)
+	l, err := newLoader("", true, city.Client{})
 	if err != nil {
 		t.Fatal(err)
 	}

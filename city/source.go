@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -163,6 +164,9 @@ type Client struct {
 	HTTP             *http.Client
 	Endpoint         string
 	OverpassEndpoint string
+	// Token is an optional Bearer token for Fetch's Endpoint. It is never sent
+	// to FetchOverpass, which may use a different service.
+	Token string
 }
 
 func (c Client) Fetch(ctx context.Context, b Bounds) (Dataset, error) {
@@ -191,7 +195,10 @@ func (c Client) Fetch(ctx context.Context, b Bounds) (Dataset, error) {
 	if err != nil {
 		return Dataset{}, err
 	}
-	req.Header.Set("User-Agent", "ntmaps-city-prototype/0.1 (https://github.com/NimbleTerminal/ntmaps)")
+	setUserAgent(req)
+	if c.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Token)
+	}
 	req.Header.Set("Accept", "application/json")
 	client := c.HTTP
 	if client == nil {
@@ -228,7 +235,7 @@ func (c Client) FetchOverpass(ctx context.Context, b Bounds) (Dataset, error) {
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "ntmaps-city (https://github.com/NimbleTerminal/ntmaps)")
+	setUserAgent(req)
 	client := c.HTTP
 	if client == nil {
 		client = http.DefaultClient
@@ -291,4 +298,23 @@ func CompactJSON(r io.Reader, bounds Bounds) ([]byte, error) {
 		}
 	}
 	return json.Marshal(out)
+}
+
+// NTCloudBaseURL is the public NTCloud geo service root.
+const NTCloudBaseURL = "https://geo.nimbleterminal.com/v1/geo"
+
+// NewNTCloudClient targets the cached NTCloud neighborhood route. baseURL is
+// the service root ending in /v1/geo, or empty for NTCloudBaseURL. The client
+// retains Fetch's small-neighborhood limit. It does not read environment variables.
+func NewNTCloudClient(baseURL, token string) Client {
+	if baseURL == "" {
+		baseURL = NTCloudBaseURL
+	}
+	return Client{Endpoint: strings.TrimRight(baseURL, "/") + "/neighborhood", Token: token}
+}
+
+func setUserAgent(req *http.Request) {
+	if runtime.GOOS != "js" {
+		req.Header.Set("User-Agent", "ntmaps-city (https://github.com/NimbleTerminal/ntmaps)")
+	}
 }

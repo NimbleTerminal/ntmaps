@@ -729,9 +729,11 @@ func main() {
 	}
 	mediumFlag := flag.String("medium", defaultMedium, "Kitty transport: direct or shm")
 	rendererFlag := flag.String("renderer", "gpu", "3D renderer: gpu or software")
+	geoURL := flag.String("geo-url", demorun.GeoURL(), "NTCloud geo service root (ending in /v1/geo)")
 	offline := flag.Bool("offline", false, "use cached/bundled neighborhoods only")
 	cacheDir := flag.String("cache-dir", defaultCacheDir(), "neighborhood cache directory; empty disables disk cache")
 	flag.Parse()
+	demorun.ConfigureGeo(*geoURL)
 	medium := ntmaps.KittyMediumDirect
 	if *mediumFlag == "shm" {
 		medium = ntmaps.KittyMediumSharedMemory
@@ -746,7 +748,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "renderer must be gpu or software")
 		os.Exit(2)
 	}
-	loader, err := newLoader(*cacheDir, *offline)
+	loader, err := newLoader(*cacheDir, *offline, demorun.NeighborhoodClient(*geoURL))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -772,10 +774,10 @@ func defaultCacheDir() string {
 	}
 	return filepath.Join(dir, "ntmaps", "neighborhoods-v1")
 }
-func newLoader(dir string, offline bool) (*neighborhood.Loader, error) {
+func newLoader(dir string, offline bool, client city.Client) (*neighborhood.Loader, error) {
 	l := &neighborhood.Loader{Dir: dir}
 	if !offline {
-		l.Fetch = (city.Client{}).Fetch
+		l.Fetch = client.Fetch
 	}
 	d, err := cityview.Bundled()
 	if err != nil {

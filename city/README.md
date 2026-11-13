@@ -46,6 +46,15 @@ then recurses to their ways and nodes using
 Set `HTTP`, `Endpoint` (Map API), or `OverpassEndpoint` to customize the client.
 There are no retries or automatic fetches on movement.
 
+`NewNTCloudClient(baseURL, token)` configures `Fetch` for the cached NTCloud
+`/neighborhood` route. Empty baseURL selects
+`https://geo.nimbleterminal.com/v1/geo`; custom roots should end in `/v1/geo`.
+The route uses the same bbox order and compact OSM schema, and retains Fetch's
+small-neighborhood limit. `Client.Token` is sent as Bearer authentication only
+to Fetch's configured Endpoint, never to Overpass. The client does not read
+environment variables or set a User-Agent in browsers. The examples wire
+`-geo-url`, `NTMAPS_GEO_URL`, and native `NTCLOUD_TOKEN` configuration.
+
 `CompactJSON(reader, bounds)` removes unrelated elements, unreferenced nodes,
 and editing metadata. It preserves city tags, relation roles, and referenced
 members, and embeds bounds for a later `Decode` or `//go:embed`.

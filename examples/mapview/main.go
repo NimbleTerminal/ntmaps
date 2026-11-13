@@ -80,6 +80,7 @@ func main() {
 	if runtime.GOOS == "js" {
 		defaultMedium = "shm"
 	}
+	geoURL := flag.String("geo-url", demorun.GeoURL(), "NTCloud geo service root (ending in /v1/geo)")
 	mediumFlag := flag.String("medium", defaultMedium, "Kitty transport: direct or shm")
 	lat := flag.Float64("lat", 40.7415, "map center latitude")
 	lon := flag.Float64("lon", -73.989, "map center longitude")
@@ -90,6 +91,7 @@ func main() {
 	width := flag.Int("width", 1024, "snapshot width in pixels")
 	height := flag.Int("height", 512, "snapshot height in pixels")
 	flag.Parse()
+	demorun.ConfigureGeo(*geoURL)
 	medium := ntmaps.KittyMediumDirect
 	if *mediumFlag == "shm" {
 		medium = ntmaps.KittyMediumSharedMemory

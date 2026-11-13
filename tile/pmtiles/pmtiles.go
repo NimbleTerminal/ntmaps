@@ -1,7 +1,8 @@
 // Package pmtiles reads raster tiles from a PMTiles v3 archive, a single
 // file holding a whole tile set, from a local file or over HTTP range
 // requests. An Archive is a tile.Source, so it is a drop-in for the
-// online providers and makes ntmaps usable with no network at all.
+// online providers and makes ntmaps usable with no network at all. RawArchive
+// exposes decompressed raster or MVT bytes for consumers with their own decoder.
 //
 // The format is specified at https://github.com/protomaps/PMTiles. This
 // reader supports archives whose directories and tiles are stored
@@ -201,6 +202,10 @@ type Archive struct {
 // New reads the header, root directory, and metadata from r. Pass the
 // zero Options for defaults.
 func New(r io.ReaderAt, o Options) (*Archive, error) {
+	return newArchive(r, o, false)
+}
+
+func newArchive(r io.ReaderAt, o Options, raw bool) (*Archive, error) {
 	hb := make([]byte, HeaderSize)
 	if _, err := r.ReadAt(hb, 0); err != nil {
 		return nil, fmt.Errorf("pmtiles: read header: %w", err)
@@ -210,6 +215,10 @@ func New(r io.ReaderAt, o Options) (*Archive, error) {
 		return nil, err
 	}
 	switch h.TileType {
+	case TypeMVT:
+		if !raw {
+			return nil, fmt.Errorf("%w: MVT tiles require OpenRaw or NewRaw and a vector renderer", ErrUnsupported)
+		}
 	case TypePNG, TypeJPEG, TypeUnknown:
 	default:
 		return nil, fmt.Errorf("%w: tile type %d is not a raster this reader decodes", ErrUnsupported, h.TileType)

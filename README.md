@@ -148,6 +148,15 @@ src, err := pmtiles.Open("city.pmtiles", pmtiles.Options{})   // nimbleterminal.
 mv.SetTileSource(src)
 ```
 
+For vector data, `pmtiles.OpenRaw`, `OpenRawURL`, and `NewRaw` return a
+`RawArchive`. `ReadTileRaw(ctx, tile.ID{Z: z, X: x, Y: y})` returns decompressed
+tile bytes; `Header().TileType` identifies MVT versus raster, and `Metadata()`
+exposes the archive JSON (including `vector_layers` when present). The raw
+reader shares the archive size limits and directory cache. It does not implement
+`tile.Source`: MVT protobuf still needs a vector renderer before it can be
+displayed. The raster `Open` APIs continue to reject MVT archives. Remote reads
+require HTTP 206 and reject other statuses before reading their response bodies.
+
 Raster archives with uncompressed or gzip directories and PNG or JPEG tiles are supported; the attribution comes from the archive metadata. Try it with `./bin/ntmaps-mapview -pmtiles city.pmtiles`. `tile.FirstOf(archive, tile.OpenStreetMap())` puts an archive in front of an online provider, which is how the explorer serves its bundled Flatiron tiles offline. `pmtiles.Write` and the `internal/tools/pmtiles-fetch` tool build an archive for a small area from any XYZ provider; the download tool requires `-url` for a provider that permits offline downloads. OSMF tile servers prohibit archive building and prefetching.
 
 Archive reads default to 16 MiB for each directory/metadata document and 8 MiB
@@ -179,11 +188,27 @@ searches only (no autocomplete or systematic queries), and a service that can be
 switched without a software update. Nominatim's built-in pacing is per instance;
 it cannot enforce the aggregate limit across separate processes or users.
 
-The interactive native examples and browser demos explicitly select OSM and a
-shared Nominatim geocoder, use an `ntmaps-examples` identity on native requests,
-and leave prefetch disabled. Native tiles use memory and persistent disk caches;
-browser tiles use memory and the browser HTTP cache. Explorer also ships bundled
-Flatiron tiles and caches its 3D neighborhoods. Geocoding results are not cached.
+`&geocode.NTCloud{}` selects the normalized NTCloud service at
+`https://geo.nimbleterminal.com/v1/geo/search`. It implements `Geocoder` without
+local pacing and also exposes `Reverse(ctx, lat, lng)`. Set `Endpoint` to a full
+search URL, `ReverseEndpoint` for a custom reverse route, `Token` for optional
+Bearer authentication, or `Client` for HTTP configuration. Empty results return
+`geocode.ErrNotFound`; malformed coordinates and oversized responses fail.
+
+The interactive examples and browser demos select OSM raster tiles and NTCloud
+geocoding, with prefetch disabled. Explorer and cityview3d also fetch live
+neighborhoods through NTCloud. `-geo-url` or `NTMAPS_GEO_URL` sets the service
+root (ending in `/v1/geo`); the default is
+`https://geo.nimbleterminal.com/v1/geo`. For geocoding only,
+`NTMAPS_GEOCODER_URL` overrides the full search URL, with `GLOSS_GEOCODER` as a
+fallback. Native examples read an optional `NTCLOUD_TOKEN`; browser builds do
+not load tokens from the environment. Library clients take explicit fields and
+do not read these environment variables.
+
+Native tiles use memory and persistent disk caches; browser tiles use memory
+and the browser HTTP cache. Explorer also ships bundled Flatiron tiles and
+caches its 3D neighborhoods. Geocoding caching is handled by the selected
+service; no performance or cache-hit guarantee is assumed.
 
 ## Render modes
 

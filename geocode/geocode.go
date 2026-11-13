@@ -1,7 +1,8 @@
 // Package geocode turns a place name into coordinates. Geocoder is the
 // interface ntmaps uses for SetLocation; Nominatim is the OpenStreetMap
 // implementation, with the identifying User-Agent and one-request-per-
-// second pacing that its usage policy requires.
+// second pacing that its usage policy requires. NTCloud supports the normalized
+// NTCloud geo service envelope without client-side pacing.
 package geocode
 
 import (
