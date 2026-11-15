@@ -157,7 +157,7 @@ reader shares the archive size limits and directory cache. It does not implement
 displayed. The raster `Open` APIs continue to reject MVT archives. Remote reads
 require HTTP 206 and reject other statuses before reading their response bodies.
 
-Raster archives with uncompressed or gzip directories and PNG or JPEG tiles are supported; the attribution comes from the archive metadata. Try it with `./bin/ntmaps-mapview -pmtiles city.pmtiles`. `tile.FirstOf(archive, tile.OpenStreetMap())` puts an archive in front of an online provider, which is how the explorer serves its bundled Flatiron tiles offline. `pmtiles.Write` and the `internal/tools/pmtiles-fetch` tool build an archive for a small area from any XYZ provider; the download tool requires `-url` for a provider that permits offline downloads. OSMF tile servers prohibit archive building and prefetching.
+Raster archives with uncompressed or gzip directories and PNG, JPEG or WebP tiles are supported (not AVIF), at the size of their tiles (the header does not say; `Options.TileSize` overrides); the attribution comes from the archive metadata. Try it with `./bin/ntmaps-mapview -pmtiles city.pmtiles`. `tile.FirstOf(archive, tile.OpenStreetMap())` puts an archive in front of an online provider, which is how the explorer serves its bundled Flatiron tiles offline. `pmtiles.Write` and the `internal/tools/pmtiles-fetch` tool build an archive for a small area from any XYZ provider; the download tool requires `-url` for a provider that permits offline downloads. OSMF tile servers prohibit archive building and prefetching.
 
 Archive reads default to 16 MiB for each directory/metadata document and 8 MiB
 for each tile, both stored and decompressed. `pmtiles.Options.MaxDirectoryBytes`

@@ -13,8 +13,10 @@ import (
 	"fmt"
 	"image"
 	"image/color"
-	_ "image/jpeg" // tile servers return PNG or JPEG
+	_ "image/jpeg" // tile servers return PNG, JPEG or WebP
 	_ "image/png"
+
+	_ "golang.org/x/image/webp"
 	"io"
 	"net/http"
 	"net/url"

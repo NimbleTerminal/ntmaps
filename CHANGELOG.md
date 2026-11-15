@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `tile/pmtiles` reads raster archives of WebP tiles, and an archive's tile
+  size comes from its first tile when `Options.TileSize` is zero: 512-pixel
+  archives were drawn as 256, each tile over its neighbors. XYZ providers'
+  WebP tiles decode too. AVIF archives are still refused.
 - `cityview3d -export city.obj` writes the built neighborhood as a Wavefront
   OBJ file (one object per building, a ground quad and road polylines, in
   meters with vertex colors) and exits without opening a terminal. The output

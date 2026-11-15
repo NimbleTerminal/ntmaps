@@ -146,7 +146,9 @@ type Options struct {
 	// URL's last path element.
 	Name string
 
-	// TileSize is the pixel size of the archive's tiles. Zero means 256.
+	// TileSize is the pixel size of the archive's tiles. Zero means the
+	// size of the archive's first tile, when it is a square power of two
+	// from 64 to tile.MaxTileEdge, else 256: the header does not say.
 	TileSize int
 
 	// Attribution overrides the archive metadata's attribution.
@@ -219,7 +221,7 @@ func newArchive(r io.ReaderAt, o Options, raw bool) (*Archive, error) {
 		if !raw {
 			return nil, fmt.Errorf("%w: MVT tiles require OpenRaw or NewRaw and a vector renderer", ErrUnsupported)
 		}
-	case TypePNG, TypeJPEG, TypeUnknown:
+	case TypePNG, TypeJPEG, TypeWebP, TypeUnknown:
 	default:
 		return nil, fmt.Errorf("%w: tile type %d is not a raster this reader decodes", ErrUnsupported, h.TileType)
 	}
@@ -239,6 +241,9 @@ func newArchive(r io.ReaderAt, o Options, raw bool) (*Archive, error) {
 		return nil, fmt.Errorf("pmtiles: root directory: %w", err)
 	}
 	a.root = root
+	if o.TileSize <= 0 && !raw {
+		o.TileSize = a.firstTileSize()
+	}
 
 	attribution := o.Attribution
 	if attribution == "" {
@@ -255,6 +260,37 @@ func newArchive(r io.ReaderAt, o Options, raw bool) (*Archive, error) {
 		a.info.Name = "pmtiles"
 	}
 	return a, nil
+}
+
+// firstTileSize is the edge of the archive's first stored tile, read from
+// its header only, when it is a square power of two from 64 to
+// tile.MaxTileEdge; else 0, the default size. An archive's tiles share a size.
+func (a *Archive) firstTileSize() int {
+	entries := a.root
+	for depth := 0; depth < 4 && len(entries) > 0; depth++ {
+		e := entries[0]
+		if e.RunLength == 0 {
+			leaf, err := a.leaf(e)
+			if err != nil {
+				return 0
+			}
+			entries = leaf
+			continue
+		}
+		data, err := a.read(a.header.TileDataOffset, e.Offset, uint64(e.Length), a.maxTile)
+		if err != nil {
+			return 0
+		}
+		if data, err = decompress(data, a.header.TileCompression, a.maxTile); err != nil {
+			return 0
+		}
+		c, _, err := image.DecodeConfig(bytes.NewReader(data))
+		if err != nil || c.Width != c.Height || c.Width < 64 || c.Width > tile.MaxTileEdge || c.Width&(c.Width-1) != 0 {
+			return 0
+		}
+		return c.Width
+	}
+	return 0
 }
 
 func supportedCompression(c uint8) bool {
