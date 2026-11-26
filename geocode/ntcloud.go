@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"nimbleterminal.dev/ntmaps/internal/geohttp"
 	"nimbleterminal.dev/ntmaps/internal/httpua"
 )
 
@@ -18,7 +19,7 @@ import (
 const NTCloudEndpoint = "https://geo.nimbleterminal.com/v1/geo/search"
 
 // NTCloud implements Geocoder using the normalized NTCloud GeoResponse envelope.
-// Requests are not paced locally; the service handles upstream pacing and caching.
+// Requests are not paced locally; operators must configure upstream limits and caching.
 // Fields are explicit configuration: this type does not read environment variables.
 type NTCloud struct {
 	// Endpoint is the full search URL. Empty selects NTCloudEndpoint.
@@ -26,7 +27,8 @@ type NTCloud struct {
 	// ReverseEndpoint is the full reverse URL. Empty replaces the final "search"
 	// path component of Endpoint with "reverse". Other custom paths require this field.
 	ReverseEndpoint string
-	// Token is an optional Bearer token.
+	// Token is an optional Bearer token. It requires HTTPS; reverse requests must
+	// use the search origin, and redirects must stay on the request origin.
 	Token     string
 	UserAgent string
 	// Client defaults to a client with a 15-second timeout.
@@ -55,7 +57,7 @@ func (n *NTCloud) Reverse(ctx context.Context, lat, lng float64) (Result, error)
 		}
 		u, err := url.Parse(search)
 		if err != nil {
-			return Result{}, err
+			return Result{}, fmt.Errorf("geocode: invalid endpoint URL")
 		}
 		if !strings.HasSuffix(u.Path, "/search") {
 			return Result{}, fmt.Errorf("geocode: custom search path requires ReverseEndpoint")
@@ -63,6 +65,17 @@ func (n *NTCloud) Reverse(ctx context.Context, lat, lng float64) (Result, error)
 		u.Path = strings.TrimSuffix(u.Path, "/search") + "/reverse"
 		u.RawPath = ""
 		endpoint = u.String()
+	}
+	if n.Token != "" {
+		search := n.Endpoint
+		if search == "" {
+			search = NTCloudEndpoint
+		}
+		a, errA := url.Parse(search)
+		b, errB := url.Parse(endpoint)
+		if errA != nil || errB != nil || !geohttp.SameOrigin(a, b) {
+			return Result{}, fmt.Errorf("geocode: authenticated reverse endpoint must use the search origin")
+		}
 	}
 	return n.lookup(ctx, endpoint, url.Values{"lat": {strconv.FormatFloat(lat, 'g', -1, 64)}, "lon": {strconv.FormatFloat(lng, 'g', -1, 64)}})
 }
@@ -74,7 +87,7 @@ func validLocation(lat, lng float64) bool {
 func (n *NTCloud) lookup(ctx context.Context, endpoint string, params url.Values) (Result, error) {
 	u, err := url.Parse(endpoint)
 	if err != nil {
-		return Result{}, err
+		return Result{}, fmt.Errorf("geocode: invalid endpoint URL")
 	}
 	q := u.Query()
 	for key, values := range params {
@@ -87,14 +100,11 @@ func (n *NTCloud) lookup(ctx context.Context, endpoint string, params url.Values
 	}
 	httpua.Set(req, n.UserAgent)
 	req.Header.Set("Accept", "application/json")
-	if n.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+n.Token)
-	}
 	client := n.Client
 	if client == nil {
 		client = defaultClient
 	}
-	resp, err := client.Do(req)
+	resp, err := geohttp.Do(client, req, n.Token)
 	if err != nil {
 		return Result{}, err
 	}

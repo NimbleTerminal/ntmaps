@@ -10,7 +10,7 @@ import (
 
 func TestNTCloudNeighborhood(t *testing.T) {
 	b, _ := Around(Coordinate{40, -74}, 100)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/geo/neighborhood" || r.Header.Get("Authorization") != "Bearer test-token" {
 			t.Error("endpoint/auth", r.URL.Path)
 		}
@@ -35,7 +35,7 @@ func TestNTCloudNeighborhood(t *testing.T) {
 }
 
 func TestNeighborhoodTokenDoesNotReachOverpass(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "" {
 			t.Error("neighborhood token leaked to Overpass")
 		}
@@ -44,8 +44,17 @@ func TestNeighborhoodTokenDoesNotReachOverpass(t *testing.T) {
 	defer server.Close()
 	c := NewNTCloudClient("", "test-token")
 	c.OverpassEndpoint = server.URL
+	c.HTTP = server.Client()
 	b, _ := Around(Coordinate{}, 100)
 	if _, err := c.FetchOverpass(context.Background(), b); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestTokenRequiresExplicitNeighborhoodEndpoint(t *testing.T) {
+	c := Client{Token: "secret"}
+	b, _ := Around(Coordinate{}, 100)
+	if _, err := c.Fetch(context.Background(), b); err == nil {
+		t.Fatal("implicit OSM endpoint accepted token")
 	}
 }

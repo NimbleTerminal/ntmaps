@@ -14,7 +14,7 @@ import (
 
 func TestNTCloudSearchAndReverse(t *testing.T) {
 	requests := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests++
 		if r.Header.Get("Authorization") != "Bearer test-token" || r.Header.Get("Accept") != "application/json" {
 			t.Error("missing headers")
@@ -73,7 +73,7 @@ func TestNTCloudResponseValidation(t *testing.T) {
 		{"rate limited", `{"error":"rate_limited"}`, 429, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Header.Get("Authorization") != "" {
 					t.Error("unexpected credentials")
 				}
@@ -81,7 +81,7 @@ func TestNTCloudResponseValidation(t *testing.T) {
 				fmt.Fprint(w, tc.body)
 			}))
 			defer server.Close()
-			n := &NTCloud{Endpoint: server.URL}
+			n := &NTCloud{Endpoint: server.URL, Client: server.Client()}
 			got, err := n.Geocode(context.Background(), "query")
 			if (err != nil) != tc.wantErr || errors.Is(err, ErrNotFound) != tc.notFound {
 				t.Fatalf("%+v %v", got, err)
@@ -108,7 +108,7 @@ func TestNTCloudCancellationAndReverseValidation(t *testing.T) {
 	if _, err := n.Reverse(context.Background(), 0, 0); err == nil {
 		t.Fatal("custom path guessed")
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/custom-reverse" {
 			t.Fatal("custom reverse ignored")
 		}
@@ -116,7 +116,15 @@ func TestNTCloudCancellationAndReverseValidation(t *testing.T) {
 	}))
 	defer server.Close()
 	n.ReverseEndpoint = server.URL + "/custom-reverse"
+	n.Client = server.Client()
 	if _, err := n.Reverse(context.Background(), 1, 2); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestNTCloudReverseTokenOrigin(t *testing.T) {
+	n := &NTCloud{Endpoint: "https://geo.example/search", ReverseEndpoint: "https://other.example/reverse", Token: "secret"}
+	if _, err := n.Reverse(context.Background(), 0, 0); err == nil {
+		t.Fatal("foreign reverse origin accepted")
 	}
 }

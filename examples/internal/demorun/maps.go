@@ -1,12 +1,14 @@
 package demorun
 
 import (
+	"net/url"
 	"os"
 	"runtime"
 	"strings"
 
 	"nimbleterminal.dev/ntmaps/city"
 	"nimbleterminal.dev/ntmaps/geocode"
+	"nimbleterminal.dev/ntmaps/internal/geohttp"
 	"nimbleterminal.dev/ntmaps/tile"
 )
 
@@ -49,7 +51,7 @@ func cloudGeocoder(baseURL string) *geocode.NTCloud {
 	if endpoint == "" {
 		endpoint = strings.TrimRight(baseURL, "/") + "/search"
 	}
-	return &geocode.NTCloud{Endpoint: endpoint, Token: GeoToken(), UserAgent: UserAgent}
+	return &geocode.NTCloud{Endpoint: endpoint, Token: geoTokenFor(endpoint), UserAgent: UserAgent}
 }
 
 // ConfigureGeo applies the -geo-url service root before creating a model.
@@ -58,5 +60,26 @@ func ConfigureGeo(baseURL string) { Geocoder = cloudGeocoder(baseURL) }
 
 // NeighborhoodClient configures cached neighborhood downloads.
 func NeighborhoodClient(baseURL string) city.Client {
-	return city.NewNTCloudClient(baseURL, GeoToken())
+	if baseURL == "" {
+		baseURL = city.NTCloudBaseURL
+	}
+	return city.NewNTCloudClient(baseURL, GeoTokenFor(baseURL))
 }
+
+// GeoTokenFor returns optional native credentials only when endpoint shares the
+// explicitly trusted HTTPS origin (NTMAPS_GEO_TOKEN_ORIGIN, default NTCloud).
+// Changing a service URL alone must never redirect an existing credential.
+func GeoTokenFor(endpoint string) string {
+	trusted := os.Getenv("NTMAPS_GEO_TOKEN_ORIGIN")
+	if trusted == "" {
+		trusted = city.NTCloudBaseURL
+	}
+	a, errA := url.Parse(trusted)
+	b, errB := url.Parse(endpoint)
+	if errA != nil || errB != nil || a.Scheme != "https" || !geohttp.SameOrigin(a, b) {
+		return ""
+	}
+	return GeoToken()
+}
+
+func geoTokenFor(endpoint string) string { return GeoTokenFor(endpoint) }

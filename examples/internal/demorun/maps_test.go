@@ -13,6 +13,7 @@ func TestGeoConfiguration(t *testing.T) {
 	t.Setenv("NTMAPS_GEOCODER_URL", "")
 	t.Setenv("GLOSS_GEOCODER", "")
 	t.Setenv("NTCLOUD_TOKEN", "test-token")
+	t.Setenv("NTMAPS_GEO_TOKEN_ORIGIN", "https://flag.example")
 	if GeoURL() != "https://geo.example/v1/geo" {
 		t.Fatal(GeoURL())
 	}
@@ -44,5 +45,25 @@ func TestGeoConfiguration(t *testing.T) {
 	t.Setenv("NTMAPS_GEO_URL", "")
 	if GeoURL() != city.NTCloudBaseURL {
 		t.Fatal("service default")
+	}
+}
+
+func TestTokenOriginBinding(t *testing.T) {
+	t.Setenv("NTCLOUD_TOKEN", "test-token")
+	t.Setenv("NTMAPS_GEO_TOKEN_ORIGIN", "")
+	for _, endpoint := range []string{"https://other.example/search", "http://geo.nimbleterminal.com/search", "https://geo.nimbleterminal.com:444/search", "https://user@geo.nimbleterminal.com/search", "https://geo.nimbleterminal.com.evil.example/search"} {
+		if geoTokenFor(endpoint) != "" {
+			t.Errorf("token exposed to %s", endpoint)
+		}
+	}
+	if runtime.GOOS != "js" && geoTokenFor(city.NTCloudBaseURL) != "test-token" {
+		t.Fatal("default trusted origin")
+	}
+	t.Setenv("NTMAPS_GEO_TOKEN_ORIGIN", "https://private.example")
+	if runtime.GOOS != "js" && geoTokenFor("https://private.example:443/v1/geo") != "test-token" {
+		t.Fatal("explicit origin")
+	}
+	if geoTokenFor(city.NTCloudBaseURL) != "" {
+		t.Fatal("old origin still trusted")
 	}
 }

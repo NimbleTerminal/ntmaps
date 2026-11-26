@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"nimbleterminal.dev/ntmaps/internal/geohttp"
 )
 
 const MaxSourceBytes = 64 << 20
@@ -165,7 +167,8 @@ type Client struct {
 	Endpoint         string
 	OverpassEndpoint string
 	// Token is an optional Bearer token for Fetch's Endpoint. It is never sent
-	// to FetchOverpass, which may use a different service.
+	// to FetchOverpass, which may use a different service. Tokens require HTTPS;
+	// redirects must stay on the request origin.
 	Token string
 }
 
@@ -180,6 +183,9 @@ func (c Client) Fetch(ctx context.Context, b Bounds) (Dataset, error) {
 	}
 	endpoint := c.Endpoint
 	if endpoint == "" {
+		if c.Token != "" {
+			return Dataset{}, fmt.Errorf("city: bearer authentication requires an explicit endpoint")
+		}
 		endpoint = "https://api.openstreetmap.org/api/0.6/map.json"
 	}
 	u, err := url.Parse(endpoint)
@@ -196,15 +202,12 @@ func (c Client) Fetch(ctx context.Context, b Bounds) (Dataset, error) {
 		return Dataset{}, err
 	}
 	setUserAgent(req)
-	if c.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.Token)
-	}
 	req.Header.Set("Accept", "application/json")
 	client := c.HTTP
 	if client == nil {
 		client = &http.Client{Timeout: 25 * time.Second}
 	}
-	resp, err := client.Do(req)
+	resp, err := geohttp.Do(client, req, c.Token)
 	if err != nil {
 		return Dataset{}, err
 	}
