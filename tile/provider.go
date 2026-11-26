@@ -110,17 +110,25 @@ type DataSource interface {
 }
 
 // Fetchable reports whether s can supply tiles at all. A nil Source and
-// a Provider with no URL cannot; renders paint only the placeholder for
-// them and fetch nothing.
+// a Provider, WMTS, or OGCTiles with no URL cannot; renders paint only the
+// placeholder for them and fetch nothing.
 func Fetchable(s Source) bool {
 	if s == nil {
 		return false
 	}
-	if p, ok := s.(Provider); ok {
-		return p.Valid()
-	}
-	if p, ok := s.(*Provider); ok {
-		return p != nil && p.Valid()
+	switch v := s.(type) {
+	case Provider:
+		return v.Valid()
+	case *Provider:
+		return v != nil && v.Valid()
+	case WMTS:
+		return v.Valid()
+	case *WMTS:
+		return v != nil && v.Valid()
+	case OGCTiles:
+		return v.Valid()
+	case *OGCTiles:
+		return v != nil && v.Valid()
 	}
 	return true
 }

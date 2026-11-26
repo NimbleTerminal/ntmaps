@@ -1,11 +1,14 @@
 package tile
 
 import (
+	"bytes"
 	"image"
 	"math"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
+	"unicode"
 )
 
 // FuzzFreshness feeds arbitrary cache headers to the freshness rule. A
@@ -92,4 +95,76 @@ func FuzzCover(f *testing.F) {
 			}
 		}
 	})
+}
+
+// FuzzWMTSCapabilities feeds arbitrary XML to ParseWMTSCapabilities and
+// NewSource, checking that malformed input never panics and accepted sources
+// sanitize terminal strings and keep HTTPS/same-origin guarantees.
+func FuzzWMTSCapabilities(f *testing.F) {
+	f.Add([]byte(sampleWMTSCapabilities))
+	f.Add([]byte(`<Capabilities><Contents><Layer><Identifier>a</Identifier><Format>image/png</Format><TileMatrixSetLink><TileMatrixSet>GoogleMapsCompatible</TileMatrixSet></TileMatrixSetLink><ResourceURL format="image/png" resourceType="tile" template="https://geo.example/{TileMatrix}/{TileRow}/{TileCol}.png"/></Layer><TileMatrixSet><Identifier>GoogleMapsCompatible</Identifier><SupportedCRS>EPSG:3857</SupportedCRS><TileMatrix><Identifier>0</Identifier><TileWidth>256</TileWidth><TileHeight>256</TileHeight><MatrixWidth>1</MatrixWidth><MatrixHeight>1</MatrixHeight></TileMatrix></TileMatrixSet></Contents></Capabilities>`))
+	f.Add([]byte(`<!DOCTYPE lolz [<!ENTITY lol "lol">]><Capabilities>&lol;</Capabilities>`))
+	f.Add([]byte(`{}`))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) > 64<<10 {
+			return
+		}
+		caps, err := ParseWMTSCapabilities(bytes.NewReader(data))
+		if err != nil {
+			return
+		}
+		checkPrintableLine(t, caps.Attribution)
+		src, err := caps.NewSource(WMTSOptions{
+			BaseURL: "https://geo.example/v1/geo/wmts.xml",
+			Token:   "secret",
+		})
+		if err != nil {
+			return
+		}
+		if !src.Valid() {
+			t.Fatalf("NewSource returned invalid WMTS: %+v", src)
+		}
+		checkPrintableLine(t, src.Info().Attribution)
+		u := src.TileURL(src.MinZoom, 0, 0)
+		if !strings.HasPrefix(u, "https://geo.example/") {
+			t.Fatalf("authenticated WMTS escaped origin: %q", u)
+		}
+	})
+}
+
+// FuzzOGCTileSet feeds arbitrary JSON to ParseOGCTileSet and checks origin,
+// attribution, and URL template invariants.
+func FuzzOGCTileSet(f *testing.F) {
+	f.Add([]byte(`{"title":"ortho","attribution":"CT ECO","dataType":"map","crs":"http://www.opengis.net/def/crs/EPSG/0/3857","links":[{"rel":"item","href":"/tiles/{tileMatrix}/{tileRow}/{tileCol}.png","type":"image/png","templated":true}]}`))
+	f.Add([]byte(`{"tilesets":[{"dataType":"coverage","tileMatrixSetId":"WebMercatorQuad","tileMatrixSetLimits":[{"tileMatrix":"2","minTileRow":0,"maxTileRow":3,"minTileCol":0,"maxTileCol":3}],"links":[{"rel":"item","href":"https://geo.example/{tileMatrix}/{tileRow}/{tileCol}.webp","type":"image/webp"}]}]}`))
+	f.Add([]byte(`{"dataType":"vector"}`))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) > 64<<10 {
+			return
+		}
+		src, err := ParseOGCTileSet(bytes.NewReader(data), OGCTilesOptions{
+			BaseURL: "https://geo.example/v1/geo/tiles/WebMercatorQuad",
+			Token:   "secret",
+		})
+		if err != nil {
+			return
+		}
+		if !src.Valid() {
+			t.Fatalf("ParseOGCTileSet returned invalid OGCTiles: %+v", src)
+		}
+		checkPrintableLine(t, src.Info().Attribution)
+		u := src.TileURL(src.MinZoom, 0, 0)
+		if !strings.HasPrefix(u, "https://geo.example/") {
+			t.Fatalf("authenticated OGCTiles escaped origin: %q", u)
+		}
+	})
+}
+
+func checkPrintableLine(t *testing.T, s string) {
+	t.Helper()
+	for _, r := range s {
+		if r == '\n' || r == '\r' || !unicode.IsPrint(r) {
+			t.Fatalf("non-printable rune %U in %q", r, s)
+		}
+	}
 }

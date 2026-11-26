@@ -66,3 +66,56 @@ func TestRenderValidatesAndReportsFailure(t *testing.T) {
 		t.Fatal("expected a canceled render to fail")
 	}
 }
+
+func TestRenderSupportsWMTSAndOGCTiles(t *testing.T) {
+	s := newTestTiles(t)
+	wmts := tile.WMTS{
+		Name:        "wmts-test",
+		URL:         s.URL + "/{TileMatrix}/{TileCol}/{TileRow}.png",
+		Attribution: "WMTS credit",
+	}
+	img, err := Render(context.Background(), RenderOptions{
+		Source:    wmts,
+		Loader:    tile.NewLoader(tile.Options{}),
+		Zoom:      12,
+		Width:     80,
+		Height:    40,
+		UserAgent: "wmts-app/1.0",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := color.RGBAModel.Convert(img.At(10, 10)).(color.RGBA); got != tileGreen {
+		t.Fatalf("WMTS pixel = %v, want %v", got, tileGreen)
+	}
+
+	ogc := tile.OGCTiles{
+		Name:        "ogc-test",
+		URL:         s.URL + "/{tileMatrix}/{tileCol}/{tileRow}.png",
+		Attribution: "OGC credit",
+	}
+	img, err = Render(context.Background(), RenderOptions{
+		Source:        ogc,
+		Loader:        tile.NewLoader(tile.Options{}),
+		Zoom:          12,
+		Width:         80,
+		Height:        40,
+		NoAttribution: true,
+		UserAgent:     "ogc-app/1.0",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := color.RGBAModel.Convert(img.At(10, 10)).(color.RGBA); got != tileGreen {
+		t.Fatalf("OGCTiles pixel = %v, want %v", got, tileGreen)
+	}
+
+	// Unconfigured WMTS/OGCTiles render placeholder without network access.
+	placeholder := color.RGBA{12, 34, 56, 255}
+	for _, empty := range []tile.Source{tile.WMTS{Placeholder: placeholder}, tile.OGCTiles{Placeholder: placeholder}} {
+		img, err := Render(context.Background(), RenderOptions{Source: empty, Zoom: 3, Width: 20, Height: 20})
+		if err != nil || color.RGBAModel.Convert(img.At(5, 5)).(color.RGBA) != placeholder {
+			t.Fatalf("empty %T: img=%v err=%v", empty, img, err)
+		}
+	}
+}
