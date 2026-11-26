@@ -2,6 +2,7 @@ package city
 
 import (
 	"bytes"
+	"math"
 	"testing"
 )
 
@@ -113,3 +114,45 @@ func checkScene(t *testing.T, s Scene) {
 }
 
 func finiteVec(v Vec3) bool { return finite(v.X) && finite(v.Y) && finite(v.Z) }
+
+// FuzzGeoRoundTrip exercises WGS84 Geodetic/ECEF/ENU and Projection across
+// arbitrary coordinates, heights, and local offsets without panicking or
+// losing millimeter accuracy in normal terrestrial bounds.
+func FuzzGeoRoundTrip(f *testing.F) {
+	f.Add(41.0465, -73.5418, 12.5, 150.0, -240.0)
+	f.Add(0.0, 0.0, 0.0, 0.0, 0.0)
+	f.Add(90.0, 180.0, -500.0, 1000.0, 1000.0)
+	f.Add(-85.0, -179.999, 10000.0, -5000.0, 5000.0)
+	f.Add(math.NaN(), math.Inf(1), -1e9, 1e20, -1e20)
+	f.Fuzz(func(t *testing.T, lat, lon, height, dx, dy float64) {
+		g := Geodetic{Lat: lat, Lon: lon, Height: height}
+		if g.Valid() && math.Abs(height) <= 100_000 {
+			ecef := g.ECEF()
+			if !finiteVec(ecef) {
+				t.Fatalf("non-finite ECEF for %+v: %+v", g, ecef)
+			}
+			back, ok := ECEFToGeodetic(ecef)
+			if !ok || !back.Valid() {
+				t.Fatalf("ECEFToGeodetic(%+v) = %+v, %v", ecef, back, ok)
+			}
+			d := math.Sqrt((ecef.X-back.ECEF().X)*(ecef.X-back.ECEF().X) +
+				(ecef.Y-back.ECEF().Y)*(ecef.Y-back.ECEF().Y) +
+				(ecef.Z-back.ECEF().Z)*(ecef.Z-back.ECEF().Z))
+			if d > 1e-3 {
+				t.Fatalf("round-trip drift %g m for %+v -> %+v", d, g, back)
+			}
+		}
+		orig := Coordinate{Lat: lat, Lon: lon}
+		if orig.Valid() && finite(dx) && finite(dy) && math.Hypot(dx, dy) <= 50_000 {
+			p := Projection{Origin: orig}
+			c := p.Unproject(dx, dy)
+			if !finite(c.Lat) || !finite(c.Lon) {
+				t.Fatalf("non-finite Unproject(%g, %g) at %+v", dx, dy, orig)
+			}
+			rx, ry := p.Project(c)
+			if math.Hypot(rx-dx, ry-dy) > 1e-3 {
+				t.Fatalf("Projection round-trip (%g, %g) -> %+v -> (%g, %g)", dx, dy, c, rx, ry)
+			}
+		}
+	})
+}

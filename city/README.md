@@ -23,11 +23,16 @@ blocked := scene.InsideBuilding(city.Vec3{X: 10, Y: 20}, 0.5)
 _ = blocked
 ```
 
-Coordinates are latitude/longitude degrees. `Around(center, radius)` accepts a
-positive radius in meters; bounds must remain within ±85° latitude and may not
-cross the antimeridian. `Projection{Origin}.Project` and `Unproject` convert
-between geographic coordinates and local east/north meters. Z is up, relative
-to flat ground. The projection is intended for neighborhoods.
+Coordinates are WGS84 latitude/longitude degrees. `Around(center, radius)`
+accepts a positive radius in meters using WGS84 meridional and prime-vertical
+radii of curvature; bounds must remain within ±85° latitude and may not cross
+the antimeridian. `Projection{Origin}.Project` and `Unproject` convert between
+geographic coordinates and the local WGS84 East-North tangent plane in meters
+(`X = east`, `Y = north`), matching `ENU` and `nt3d`'s Z-up frame. Building
+heights remain relative to local ground (`Z = 0`). For 3D georeferencing with
+ellipsoidal heights (never orthometric), `Geodetic`, `ECEFToGeodetic`, and `ENU`
+convert between WGS84 geodetic coordinates, ECEF meters, and local ENU meters
+(plus column-major 4×4 `ENU.Matrix()` for 3D Tiles `transform` chains).
 
 ## Sources and offline extracts
 
@@ -128,3 +133,8 @@ and full polygon topology are not implemented.
 
 Scenes are caller-owned; treat them as immutable when shared with a renderer.
 Scene.Scale and Normalize provide uniform centering for chart adapters.
+
+Bearer tokens require HTTPS, and neighborhood redirects cannot change origin.
+Native example URL overrides do not receive `NTCLOUD_TOKEN` unless their HTTPS
+origin matches `NTMAPS_GEO_TOKEN_ORIGIN` (default: `https://geo.nimbleterminal.com`).
+Neighborhood bounds leave the application and may appear in service access logs.

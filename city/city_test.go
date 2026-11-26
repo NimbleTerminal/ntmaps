@@ -66,7 +66,7 @@ func TestConcaveMeshWindingAndNormals(t *testing.T) {
 				j = len(input) - 1 - i
 			}
 			v := input[j]
-			points = append(points, Coordinate{Lat: v.Y / earthRadius * 180 / math.Pi, Lon: v.X / earthRadius * 180 / math.Pi})
+			points = append(points, (Projection{}).Unproject(v.X, v.Y))
 		}
 		points = append(points, points[0])
 		ring, err := footprint(points, Projection{})

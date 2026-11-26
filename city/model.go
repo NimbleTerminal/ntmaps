@@ -9,8 +9,6 @@ import (
 	"strings"
 )
 
-const earthRadius = 6378137.0
-
 // Coordinate uses degrees. Scenes use a local east/north/up frame in meters.
 type Coordinate struct {
 	Lat float64 `json:"lat"`
@@ -42,22 +40,25 @@ func Around(center Coordinate, radius float64) (Bounds, error) {
 	if !center.Valid() || !finite(radius) || radius <= 0 {
 		return Bounds{}, fmt.Errorf("city: radius must be positive meters at a valid latitude/longitude")
 	}
-	lat := radius / earthRadius * 180 / math.Pi
-	lon := lat / math.Cos(center.Lat*math.Pi/180)
+	sinLat, cosLat := sincosDeg(center.Lat)
+	w2 := 1 - wgs84E2*sinLat*sinLat
+	w := math.Sqrt(w2)
+	meridional := WGS84A * (1 - wgs84E2) / (w2 * w)
+	parallel := WGS84A * cosLat / w
+	lat := radius / meridional * 180 / math.Pi
+	lon := radius / parallel * 180 / math.Pi
 	b := Bounds{center.Lat - lat, center.Lon - lon, center.Lat + lat, center.Lon + lon}
 	return b, b.Validate()
 }
 
-// Projection applies Web Mercator locally, corrected to ground meters at Origin.
-// It is suitable for neighborhood extents; elevations are relative to flat ground.
+// Projection projects WGS84 coordinates onto the local East-North tangent
+// plane at Origin (ellipsoidal height 0), matching ENU X (east) and Y (north).
+// It is intended for neighborhood extents; building heights remain local Z.
 type Projection struct{ Origin Coordinate }
 
 func (p Projection) Project(c Coordinate) (x, y float64) {
-	scale := math.Cos(p.Origin.Lat * math.Pi / 180)
-	x = earthRadius * (c.Lon - p.Origin.Lon) * math.Pi / 180 * scale
-	merc := func(lat float64) float64 { return math.Log(math.Tan(math.Pi/4 + lat*math.Pi/360)) }
-	y = earthRadius * (merc(c.Lat) - merc(p.Origin.Lat)) * scale
-	return
+	v := (ENU{Origin: Geodetic{Lat: p.Origin.Lat, Lon: p.Origin.Lon}}).Project(Geodetic{Lat: c.Lat, Lon: c.Lon})
+	return v.X, v.Y
 }
 
 type HeightSource string
@@ -152,11 +153,39 @@ type Dataset struct {
 	SkippedRelations, SkippedWays int
 }
 
-// Unproject is the inverse of Project for neighborhood-scale navigation.
+// Unproject is the inverse of Project on the WGS84 ellipsoid surface (height 0)
+// for neighborhood-scale navigation.
 func (p Projection) Unproject(x, y float64) Coordinate {
-	scale := math.Cos(p.Origin.Lat * math.Pi / 180)
-	lon := p.Origin.Lon + x/(earthRadius*scale)*180/math.Pi
-	originY := math.Log(math.Tan(math.Pi/4 + p.Origin.Lat*math.Pi/360))
-	lat := (2*math.Atan(math.Exp(originY+y/(earthRadius*scale))) - math.Pi/2) * 180 / math.Pi
-	return Coordinate{lat, lon}
+	sinLat, _ := sincosDeg(p.Origin.Lat)
+	n := WGS84A / math.Sqrt(1-wgs84E2*sinLat*sinLat)
+	f := ENU{Origin: Geodetic{Lat: p.Origin.Lat, Lon: p.Origin.Lon}}
+	o, e, north, u := f.basis()
+	dx := x*e.X + y*north.X
+	dy := x*e.Y + y*north.Y
+	dz := x*e.Z + y*north.Z
+
+	const invA2 = 1.0 / (WGS84A * WGS84A)
+	const invB2 = 1.0 / (wgs84B * wgs84B)
+	a := (u.X*u.X+u.Y*u.Y)*invA2 + u.Z*u.Z*invB2
+	b := n*invA2 + dz*u.Z*(invB2-invA2)
+	c := (dx*dx+dy*dy)*invA2 + dz*dz*invB2
+	disc := b*b - a*c
+	var up float64
+	switch {
+	case disc < 0:
+		up = -b / a
+	case b >= 0:
+		up = -c / (b + math.Sqrt(disc))
+	default:
+		up = (-b + math.Sqrt(disc)) / a
+	}
+	g, ok := ECEFToGeodetic(Vec3{
+		X: o.X + dx + up*u.X,
+		Y: o.Y + dy + up*u.Y,
+		Z: o.Z + dz + up*u.Z,
+	})
+	if !ok {
+		return Coordinate{Lat: math.NaN(), Lon: math.NaN()}
+	}
+	return Coordinate{Lat: g.Lat, Lon: g.Lon}
 }
