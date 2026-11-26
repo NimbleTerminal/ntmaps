@@ -9,6 +9,8 @@ import (
 	"image/png"
 	"os"
 	"runtime"
+	"strings"
+	"time"
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
@@ -86,6 +88,9 @@ func main() {
 	lon := flag.Float64("lon", -73.989, "map center longitude")
 	zoom := flag.Int("zoom", 16, "map zoom")
 	archive := flag.String("pmtiles", "", "serve tiles from a local PMTiles archive instead of OpenStreetMap")
+	wmtsURL := flag.String("wmts", "", "serve tiles from a WMTS GetCapabilities URL or RESTful {TileMatrix}/{TileRow}/{TileCol} template")
+	wmtsLayer := flag.String("wmts-layer", "", "optional WMTS layer identifier when -wmts points to GetCapabilities")
+	ogcURL := flag.String("ogc-tiles", "", "serve tiles from an OGC API - Tiles TileSet/TileSets JSON URL or {tileMatrix}/{tileRow}/{tileCol} template")
 	geo := flag.String("geodata", "", "show the places and tracks of a GeoJSON or GPX file")
 	snapshot := flag.String("snapshot", "", "write a PNG of the map to this file and exit, no terminal needed")
 	width := flag.Int("width", 1024, "snapshot width in pixels")
@@ -99,16 +104,12 @@ func main() {
 		fmt.Fprintln(os.Stderr, "medium must be direct or shm")
 		os.Exit(2)
 	}
-	var src tile.Source = demorun.OpenStreetMap()
-	if *archive != "" {
-		a, err := pmtiles.Open(*archive, pmtiles.Options{})
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(2)
-		}
-		defer a.Close()
-		src = a
+	src, cleanup, err := openTileSource(*archive, *wmtsURL, *wmtsLayer, *ogcURL)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
 	}
+	defer cleanup()
 	var data *geodata.Data
 	if *geo != "" {
 		d, err := readGeodata(*geo)
@@ -126,7 +127,7 @@ func main() {
 		return
 	}
 	m := newModel(medium, *lat, *lon, *zoom, data, src)
-	err := demorun.Run(m, "mapview", "Simple 2D map widget", demorun.Keys{Primary: []key.Binding{demorun.Binding("up", "North"), demorun.Binding("down", "South"), demorun.Binding("left", "West"), demorun.Binding("right", "East"), demorun.Binding("+", "Zoom in"), demorun.Binding("-", "Zoom out")}, More: []key.Binding{demorun.Binding("g", "Graphics")}})
+	err = demorun.Run(m, "mapview", "Simple 2D map widget", demorun.Keys{Primary: []key.Binding{demorun.Binding("up", "North"), demorun.Binding("down", "South"), demorun.Binding("left", "West"), demorun.Binding("right", "East"), demorun.Binding("+", "Zoom in"), demorun.Binding("-", "Zoom out")}, More: []key.Binding{demorun.Binding("g", "Graphics")}})
 	m.mapView.Close()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -169,4 +170,71 @@ func readGeodata(path string) (geodata.Data, error) {
 	}
 	defer f.Close()
 	return geodata.Read(f, geodata.Limits{})
+}
+
+func openTileSource(archivePath, wmtsURL, wmtsLayer, ogcURL string) (tile.Source, func(), error) {
+	nop := func() {}
+	chosen := 0
+	for _, flagVal := range []string{archivePath, wmtsURL, ogcURL} {
+		if flagVal != "" {
+			chosen++
+		}
+	}
+	if chosen > 1 {
+		return nil, nop, fmt.Errorf("choose at most one of -pmtiles, -wmts, or -ogc-tiles")
+	}
+	switch {
+	case archivePath != "":
+		a, err := pmtiles.Open(archivePath, pmtiles.Options{})
+		if err != nil {
+			return nil, nop, err
+		}
+		return a, func() { _ = a.Close() }, nil
+	case wmtsURL != "":
+		token := demorun.GeoTokenFor(wmtsURL)
+		direct := tile.WMTS{
+			Name:      "wmts",
+			URL:       wmtsURL,
+			Layer:     wmtsLayer,
+			Token:     token,
+			UserAgent: demorun.UserAgent,
+		}
+		if strings.Contains(strings.ToLower(wmtsURL), "{tilematrix}") && direct.Valid() {
+			return tile.FirstOf(direct, demorun.OpenStreetMap()), nop, nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		src, err := tile.OpenWMTS(ctx, wmtsURL, tile.WMTSOptions{
+			Layer:     wmtsLayer,
+			Token:     token,
+			UserAgent: demorun.UserAgent,
+		})
+		if err != nil {
+			return nil, nop, err
+		}
+		return tile.FirstOf(src, demorun.OpenStreetMap()), nop, nil
+	case ogcURL != "":
+		token := demorun.GeoTokenFor(ogcURL)
+		direct := tile.OGCTiles{
+			Name:      "ogc-tiles",
+			URL:       ogcURL,
+			Token:     token,
+			UserAgent: demorun.UserAgent,
+		}
+		if direct.Valid() {
+			return tile.FirstOf(direct, demorun.OpenStreetMap()), nop, nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		src, err := tile.OpenOGCTiles(ctx, ogcURL, tile.OGCTilesOptions{
+			Token:     token,
+			UserAgent: demorun.UserAgent,
+		})
+		if err != nil {
+			return nil, nop, err
+		}
+		return tile.FirstOf(src, demorun.OpenStreetMap()), nop, nil
+	default:
+		return demorun.OpenStreetMap(), nop, nil
+	}
 }

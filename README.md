@@ -141,6 +141,18 @@ mv.SetTileSource(tile.Provider{
 
 `Name` keys the tile and render caches, so give distinct sources distinct names. A provider with an empty `URL`, or a nil source, renders only the placeholder color and fetches nothing, which is handy in tests. Anything else that can produce a tile image, such as an MBTiles or PMTiles file or an in-memory generator, implements `tile.Source` directly; a source that can also hand over encoded bytes (`tile.DataSource`) gets the disk cache too. The arrow keys zoom between 1 and the source's `MaxZoom`.
 
+OGC Web Map Tile Service (WMTS 1.0.0) and OGC API - Tiles 1.0 raster endpoints using Web Mercator (`EPSG:3857` / `GoogleMapsCompatible` / `WebMercatorQuad`) are supported directly or from their capabilities documents:
+
+```go
+ortho, err := tile.OpenWMTS(ctx, "https://geo.nimbleterminal.com/v1/geo/wmts/1.0.0/WMTSCapabilities.xml", tile.WMTSOptions{
+    Layer: "stamford_ortho",
+    Token: token, // optional HTTPS Bearer authentication
+})
+mv.SetTileSource(tile.FirstOf(ortho, tile.OpenStreetMap()))
+```
+
+`tile.WMTS` handles RESTful resource templates (`{TileMatrix}`, `{TileRow}`, `{TileCol}`, custom dimensions) and KVP `GetTile` endpoints, non-numeric matrix identifiers (such as `EPSG:3857:14`), and `TileMatrixSetLimits` so requests outside a local orthoimagery extent immediately fall through in `tile.FirstOf` without network traffic. `tile.OGCTiles`, `tile.ParseOGCTileSet`, and `tile.OpenOGCTiles` do the same for OGC API - Tiles `TileSet` and `TileSets` JSON documents. Both implement `tile.MetadataSource` for disk caching and `ETag` revalidation, sanitize remote attribution text, and enforce HTTPS and same-origin rules when `Token` is set.
+
 Offline, a [PMTiles](https://github.com/protomaps/PMTiles) archive is a source too, from a local file or a server that honors range requests:
 
 ```go
@@ -192,7 +204,9 @@ it cannot enforce the aggregate limit across separate processes or users.
 `https://geo.nimbleterminal.com/v1/geo/search`. It implements `Geocoder` without
 local pacing and also exposes `Reverse(ctx, lat, lng)`. Set `Endpoint` to a full
 search URL, `ReverseEndpoint` for a custom reverse route, `Token` for optional
-Bearer authentication, or `Client` for HTTP configuration. Empty results return
+Bearer authentication over HTTPS, or `Client` for HTTP configuration.
+Requests reject redirects to another origin. Authenticated reverse requests must
+use the configured search origin. Empty results return
 `geocode.ErrNotFound`; malformed coordinates and oversized responses fail.
 
 The interactive examples and browser demos select OSM raster tiles and NTCloud
@@ -202,8 +216,17 @@ root (ending in `/v1/geo`); the default is
 `https://geo.nimbleterminal.com/v1/geo`. For geocoding only,
 `NTMAPS_GEOCODER_URL` overrides the full search URL, with `GLOSS_GEOCODER` as a
 fallback. Native examples read an optional `NTCLOUD_TOKEN`; browser builds do
-not load tokens from the environment. Library clients take explicit fields and
+not load tokens from the environment. Native examples send that token only to
+`https://geo.nimbleterminal.com` by default. To authenticate to a custom service,
+also set `NTMAPS_GEO_TOKEN_ORIGIN=https://your-host[:port]`; a URL override alone
+never authorizes credential forwarding. Library clients take explicit fields and
 do not read these environment variables.
+
+Search text, reverse coordinates, and neighborhood bounds are sent to the selected
+service in URL query parameters and may reach its upstream provider. Avoid private
+or confidential input unless you control the service and its retention policy.
+Operators must enforce upstream budgets and applicable provider usage policies;
+the adapter does not guarantee server-side pacing or caching.
 
 Native tiles use memory and persistent disk caches; browser tiles use memory
 and the browser HTTP cache. Explorer also ships bundled Flatiron tiles and
@@ -288,9 +311,10 @@ image while allowing the current frame to finish.
 
 | Program | Purpose |
 | --- | --- |
-| `mapview` | Minimal 2D map widget host: arrows/drag to pan, +/-/wheel to zoom, marker, glyph/Kitty toggle; `-pmtiles` serves a local archive, `-geodata` shows a GeoJSON or GPX file, and `-snapshot out.png` renders headlessly |
-| `explorer` | Places browser: five base styles (`s`), seamarks overlay (`o`), routes with `F` to frame them, `G` to geocode a name, mouse drag and wheel, bundled offline Flatiron tiles, and switchable 2D / 3D buildings |
+| `mapview` | Minimal 2D map widget host: arrows/drag to pan, +/-/wheel to zoom, marker, glyph/Kitty toggle; `-pmtiles` serves a local archive, `-wmts` and `-ogc-tiles` serve OGC raster endpoints, `-geodata` shows a GeoJSON or GPX file, and `-snapshot out.png` renders headlessly |
+| `explorer` | Places browser: six base styles (`s`, including USGS WMTS imagery), seamarks overlay (`o`), routes with `F` to frame them, `G` to geocode a name, mouse drag and wheel, bundled offline Flatiron tiles, Stamford reference site, and switchable 2D / 3D buildings |
 | `cityview3d` | Standalone development viewer for the internal city helpers |
+| `tiles3dview` | Standalone OGC 3D Tiles 1.1 mesh viewer (`tileset.json`, `.glb`/`.gltf`/`.b3dm`) on `nt3d/widget` in WGS84 ENU meters, with a bundled multi-LOD Stamford sample |
 | `mapview3d` | Flat textured-map rendering and performance fixture |
 
 The small 2D example keeps application concerns out of the embedding code:
@@ -412,6 +436,26 @@ standalone viewer remains native; the explorer is included in the browser site. 
 attribution are recorded in [examples/cityview3d/DATA.md](examples/cityview3d/DATA.md).
 
 ![Bundled Flatiron neighborhood rendered with WebGPU](examples/cityview3d/preview.png)
+
+## Experimental 3D Tiles viewer
+
+`tiles3dview` streams OGC 3D Tiles 1.1 mesh tilesets (`tileset.json` with `.glb`, `.gltf`, legacy `.b3dm` `RTC_CENTER`, and external sub-tilesets) directly into an `nt3d/widget` scene using `city.ENU` float64 origins (`Scene.SetNodeOrigin` and `Camera.Origin`). Without `-tileset`, it starts offline with a bundled multi-LOD downtown Stamford, Connecticut tileset whose coarse root refines via `REPLACE` into four quadrant leaf tiles:
+
+```sh
+task build-ex-tiles3dview
+./bin/ntmaps-tiles3dview
+./bin/ntmaps-tiles3dview -tileset /path/or/https-url/tileset.json
+./bin/ntmaps-tiles3dview -snapshot /tmp/stamford-3dtiles.png
+```
+
+Arrows or mouse drag orbit, `WASD` and `E`/`F` fly in ENU meters, `+`/`-` zoom, `[` and `]` halve or double the screen-space error threshold (`-sse`, default 16) to inspect LOD refinement live, `t` cycles `WebGPU` / `Software` / `Wireframe`, `g` toggles glyph/Kitty output, and `-export-sample DIR` writes the bundled Stamford tileset tree to disk.
+
+Live WMTS and OGC API - Tiles imagery can also be opened or snapshotted directly with `mapview`:
+
+```sh
+./bin/ntmaps-mapview -lat 41.0465 -lon -73.5418 -zoom 17 \
+  -wmts https://cteco.uconn.edu/ctraster/rest/services/images/Ortho_2023_tiled/ImageServer/WMTS/1.0.0/WMTSCapabilities.xml
+```
 
 ## Known caveats
 

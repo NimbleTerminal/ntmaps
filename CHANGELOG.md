@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- Add `examples/tiles3dview` (`./bin/ntmaps-tiles3dview`), an OGC 3D Tiles 1.1
+  mesh viewer on `nt3d/widget` in WGS84 ENU meters with SSE `REPLACE`/`ADD`
+  refinement, `.glb`/`.gltf`/`.b3dm` loading, headless `-snapshot`, and an
+  offline multi-LOD Stamford sample; add `-wmts`, `-wmts-layer`, and
+  `-ogc-tiles` flags to `mapview`, plus Stamford and USGS WMTS imagery to `explorer`.
+- Add `tile.WMTS`, `tile.ParseWMTSCapabilities`, `tile.OpenWMTS`,
+  `tile.OGCTiles`, `tile.ParseOGCTileSet`, and `tile.OpenOGCTiles` for OGC WMTS
+  1.0.0 (RESTful and KVP) and OGC API - Tiles 1.0 raster sources in Web
+  Mercator (`GoogleMapsCompatible` / `WebMercatorQuad` / `EPSG:3857`), with
+  per-zoom `MatrixLimits` fast paths for `tile.FirstOf`, conditional disk
+  caching, optional HTTPS Bearer authentication, and fuzz targets.
+- Align `city.Projection` and `city.Around` to the WGS84 ellipsoid and local
+  East-North-Up tangent frame (`city.Geodetic`, `city.ECEFToGeodetic`,
+  `city.ENU`), verified against PROJ reference vectors in
+  `city/testdata/geo-vectors.json` so neighborhood scenes share exact meter
+  coordinates with 3D Tiles consumers.
+
 - `tile/pmtiles` reads raster archives of WebP tiles, and an archive's tile
   size comes from its first tile when `Options.TileSize` is zero: 512-pixel
   archives were drawn as 256, each tile over its neighbors. XYZ providers'

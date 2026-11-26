@@ -37,13 +37,23 @@ var flatironArchive []byte
 // styles are the base maps the s key cycles through.
 var styles = []struct {
 	name string
-	src  func() tile.Provider
+	src  func() tile.Source
 }{
-	{"OSM", tile.OpenStreetMap},
-	{"Light", tile.CartoLight},
-	{"Dark", tile.CartoDark},
-	{"Topo", tile.OpenTopoMap},
-	{"Satellite", tile.ArcGISWorldImagery},
+	{"OSM", func() tile.Source { p := tile.OpenStreetMap(); p.UserAgent = demorun.UserAgent; return p }},
+	{"Light", func() tile.Source { p := tile.CartoLight(); p.UserAgent = demorun.UserAgent; return p }},
+	{"Dark", func() tile.Source { p := tile.CartoDark(); p.UserAgent = demorun.UserAgent; return p }},
+	{"Topo", func() tile.Source { p := tile.OpenTopoMap(); p.UserAgent = demorun.UserAgent; return p }},
+	{"Satellite", func() tile.Source { p := tile.ArcGISWorldImagery(); p.UserAgent = demorun.UserAgent; return p }},
+	{"USGS WMTS", func() tile.Source {
+		return tile.FirstOf(tile.WMTS{
+			Name:        "usgs-imagery-wmts",
+			URL:         "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/WMTS/tile/1.0.0/USGSImageryOnly/default/GoogleMapsCompatible/{TileMatrix}/{TileRow}/{TileCol}",
+			Layer:       "USGSImageryOnly",
+			Attribution: "USGS The National Map (3DEP / NAIP, Public Domain)",
+			MaxZoom:     16,
+			UserAgent:   demorun.UserAgent,
+		}, func() tile.Provider { p := tile.ArcGISWorldImagery(); p.UserAgent = demorun.UserAgent; return p }())
+	}},
 }
 
 // routes are paths drawn for some places: a walk around Flatiron, the
@@ -214,7 +224,10 @@ func initialModel(medium ntmaps.KittyMedium, loader *neighborhood.Loader, render
 		os.Exit(1)
 	}
 
-	places = append([]curated.Place{{Name: "Flatiron district", Description: "Bundled neighborhood: real building footprints and heights around Flatiron, Manhattan. Press v for 3D.", Lat: 40.7415, Lon: -73.989, Zoom: 17}}, places...)
+	places = append([]curated.Place{
+		{Name: "Flatiron district", Description: "Bundled neighborhood: real building footprints and heights around Flatiron, Manhattan. Press v for 3D.", Lat: 40.7415, Lon: -73.989, Zoom: 17},
+		{Name: "Stamford downtown", Description: "Stamford Transportation Center & I-95 corridor, Connecticut (WGS84 ENU reference site). Press v for 3D or s for WMTS imagery.", Lat: 41.0465, Lon: -73.5418, Zoom: 16, Recommended: true},
+	}, places...)
 	items := make([]list.Item, len(places))
 	for i, p := range places {
 		items[i] = placeItem{p: p}
@@ -279,7 +292,6 @@ func newSearchInput() textinput.Model {
 // front of OpenStreetMap when that style is selected.
 func (m *model) baseSource() tile.Source {
 	src := styles[m.style].src()
-	src.UserAgent = demorun.UserAgent
 	if m.style == 0 && m.archive != nil {
 		return tile.FirstOf(m.archive, src)
 	}
