@@ -62,7 +62,7 @@ func TestWriteOBJReadsBackInNt3d(t *testing.T) {
 				}
 			}
 		case o.Name == "roads":
-			roads += len(g.Lines) / 2
+			roads += len(g.Indices) / 3
 		case strings.HasPrefix(o.Name, "building "):
 			buildings[o.Name] = true
 			triangles += len(g.Indices) / 3
@@ -84,8 +84,8 @@ func TestWriteOBJReadsBackInNt3d(t *testing.T) {
 	if ground != 1 || len(buildings) != len(ids) {
 		t.Fatalf("ground=%d buildings=%d, want 1 and %d", ground, len(buildings), len(ids))
 	}
-	if roads == 0 || roads > len(scene.Roads) {
-		t.Fatalf("roads=%d of %d", roads, len(scene.Roads))
+	if roads == 0 {
+		t.Fatalf("roads ribbon mesh exported 0 triangles for %d road segments", len(scene.Roads))
 	}
 	if triangles == 0 || triangles > want || triangles < want*99/100 {
 		t.Fatalf("triangles=%d, scene has %d", triangles, want)

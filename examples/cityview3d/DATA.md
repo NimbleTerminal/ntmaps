@@ -56,8 +56,9 @@ opening a terminal or a GPU device:
     go -C examples run ./cityview3d -export /tmp/flatiron.obj
 
 It works with `-file` and `-osm` too. The file has one object per building
-(`building <osm id>`), a `ground` quad and `roads` polylines, in east/north/up
-meters about the center of the bounds, with the viewer's vertex colors. The
-output is the same bytes on every run for the same source, and its header
-carries the attribution above; anything redistributing the file must keep it.
-nt3d's toon demo embeds an export of the bundled neighborhood.
+(`building <osm id>`), a `ground` quad (or terrain mesh) and a width-scaled
+`roads` ribbon mesh, in east/north/up meters about the center of the bounds,
+with the viewer's vertex colors. The output is the same bytes on every run for
+the same source, and its header carries the attribution above; anything
+redistributing the file must keep it. nt3d's toon demo embeds an export of the
+bundled neighborhood.

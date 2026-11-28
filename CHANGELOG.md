@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Complete the OpenStreetMap Simple 3D Buildings roof suite in `city` with
+  watertight OBB-ridge `hipped` (`half-hipped`), homothetic curb-beveled
+  `mansard`, multi-tier cupola `dome` (`onion`), and dual-pitch `gambrel`
+  extrusions (`RoofHipped`, `RoofMansard`, `RoofDome`, `RoofGambrel`), and
+  replace untextured 2 px road wire-lines in `examples/internal/cityview` and
+  `cityview3d -export` (`WriteOBJ`) with width-scaled, terrain-draped 3D street,
+  plaza, sidewalk/footway, and crosswalk ribbons plus node-welded intersection
+  caps.
 - Add georeferenced ENU ground basemap and curved-Earth 3D DEM terrain draping
   underneath streamed OGC 3D Tilesets in `examples/tiles3dview` (`-ground`,
   `-pmtiles`, `-wmts`, `-wmts-layer`, `-ogc-tiles`, `-dem`, `-dem-encoding`,

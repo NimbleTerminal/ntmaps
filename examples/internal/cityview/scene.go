@@ -183,13 +183,13 @@ func geometry(scene city.Scene, showRoads bool, colorMode ColorMode) chart.Geome
 		}
 	}
 	if showRoads || len(scene.Buildings) == 0 {
-		for _, road := range scene.Roads {
-			for i := 1; i < len(road); i++ {
-				g.Lines = append(g.Lines,
-					chart.Vertex{Position: vector(road[i-1]), Color: roadColor},
-					chart.Vertex{Position: vector(road[i]), Color: roadColor},
-				)
-			}
+		ribbons := buildStreetRibbonMesh(scene)
+		offset := uint32(len(g.Vertices))
+		for _, v := range ribbons.Vertices {
+			vertex(v.Position, v.Normal, v.Color)
+		}
+		for _, idx := range ribbons.Indices {
+			g.Indices = append(g.Indices, offset+idx)
 		}
 	}
 	return g

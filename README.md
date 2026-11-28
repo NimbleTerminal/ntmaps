@@ -427,10 +427,13 @@ Buildings default to cohesive architectural facade tones (honoring OSM
 ambient occlusion and base plinth outlines; press **`p`** to toggle diagnostic
 height-provenance colors (orange recorded height, blue floor estimate, gray 9 m
 default). `multipolygon` courtyard relations (`outer`/`inner` rings),
-`type=building` part groups, and `pyramidal` / `gabled` / `skillion` roofs
-(`roof:shape`, `roof:height`, `roof:levels`, `roof:direction`,
-`roof:orientation`) are extruded in 3D; open/incomplete ways and invalid
-footprints are omitted and counted in the HUD.
+`type=building` part groups, and OpenStreetMap Simple 3D Buildings roofs
+(`pyramidal`, `gabled`, `skillion`, `hipped` / `half-hipped`, `mansard`,
+`dome` / `onion`, and `gambrel` via `roof:shape`, `roof:height`, `roof:levels`,
+`roof:direction`, and `roof:orientation`) are extruded in 3D; when raster ground
+draping is hidden (`m`) or exported via `-export`, streets, plazas, sidewalks,
+and crosswalks render as width-scaled, terrain-draped 3D ribbons; open/incomplete
+ways and invalid footprints are omitted and counted in the HUD.
 
 Load a local OSM Map API/Overpass JSON file with `-file path.json` (or pass
 `-stamford` for downtown Stamford, or `-heidelberg` for the bundled Heidelberg

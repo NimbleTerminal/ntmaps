@@ -104,6 +104,10 @@ const (
 	RoofPyramidal RoofShape = "pyramidal"
 	RoofGabled    RoofShape = "gabled"
 	RoofSkillion  RoofShape = "skillion"
+	RoofHipped    RoofShape = "hipped"
+	RoofMansard   RoofShape = "mansard"
+	RoofDome      RoofShape = "dome"
+	RoofGambrel   RoofShape = "gambrel"
 )
 
 type Height struct {
@@ -152,6 +156,14 @@ func parseRoofShape(s string) RoofShape {
 		return RoofGabled
 	case "skillion":
 		return RoofSkillion
+	case "hipped", "half-hipped":
+		return RoofHipped
+	case "mansard":
+		return RoofMansard
+	case "dome", "onion":
+		return RoofDome
+	case "gambrel":
+		return RoofGambrel
 	default:
 		return RoofFlat
 	}

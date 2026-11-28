@@ -387,8 +387,21 @@ func TestRoofShapesEavesSeparationAndWatertightManifold(t *testing.T) {
 	if hSkill.Top != 190 || hSkill.Eaves != 165 || !hSkill.HasRoofDirection || math.Abs(hSkill.RoofDirection-247.5) > 1e-6 {
 		t.Fatalf("skillion compass height = %+v", hSkill)
 	}
+	for tag, want := range map[string]RoofShape{
+		"hipped":      RoofHipped,
+		"half-hipped": RoofHipped,
+		"mansard":     RoofMansard,
+		"dome":        RoofDome,
+		"onion":       RoofDome,
+		"gambrel":     RoofGambrel,
+	} {
+		h := policy.Resolve(map[string]string{"height": "24", "roof:height": "6", "roof:shape": tag})
+		if h.RoofShape != want || h.Top != 24 || h.Eaves != 18 {
+			t.Fatalf("resolve roof:shape=%s: got %+v, want shape=%s eaves=18 top=24", tag, h, want)
+		}
+	}
 
-	// 2. Extrude pyramidal, gabled (along & across), skillion, and non-star U-shape fallback.
+	// 2. Extrude pyramidal, gabled, skillion, hipped, mansard, dome, gambrel, and non-star U-shape fallback.
 	b, _ := Around(Coordinate{Lat: 41.0465, Lon: -73.5418}, 200)
 	proj := Projection{Origin: b.Center()}
 	rect := func(x0, y0, x1, y1 float64) []Coordinate {
@@ -399,6 +412,15 @@ func TestRoofShapesEavesSeparationAndWatertightManifold(t *testing.T) {
 			proj.Unproject(x0, y1),
 			proj.Unproject(x0, y0),
 		}
+	}
+	ngon := func(cx, cy, r float64, n int) []Coordinate {
+		pts := make([]Coordinate, n+1)
+		for i := 0; i < n; i++ {
+			a := 2 * math.Pi * float64(i) / float64(n)
+			pts[i] = proj.Unproject(cx+r*math.Cos(a), cy+r*math.Sin(a))
+		}
+		pts[n] = pts[0]
+		return pts
 	}
 	uShape := []Coordinate{
 		proj.Unproject(-30, -30), proj.Unproject(0, -30), proj.Unproject(0, -5),
@@ -413,12 +435,19 @@ func TestRoofShapesEavesSeparationAndWatertightManifold(t *testing.T) {
 			{ID: "gable-along", Footprint: rect(40, 10, 70, 26), Tags: map[string]string{"building": "house", "height": "11", "roof:height": "4", "roof:shape": "gabled"}},
 			{ID: "gable-across", Footprint: rect(40, 35, 70, 51), Tags: map[string]string{"building": "house", "height": "11", "roof:height": "4", "roof:shape": "gabled", "roof:orientation": "across"}},
 			{ID: "skillion-shed", Footprint: rect(-60, 10, -40, 30), Tags: map[string]string{"building": "yes", "height": "15", "roof:height": "5", "roof:shape": "skillion", "roof:direction": "90"}},
+			{ID: "hipped-hall", Footprint: rect(10, -60, 46, -42), Tags: map[string]string{"building": "yes", "height": "16", "roof:height": "5", "roof:shape": "hipped"}},
+			{ID: "hipped-square", Footprint: rect(-60, -60, -44, -44), Tags: map[string]string{"building": "yes", "height": "16", "roof:height": "5", "roof:shape": "half-hipped"}},
+			{ID: "mansard-townhouse", Footprint: rect(-30, 40, -6, 58), Tags: map[string]string{"building": "apartments", "height": "20", "roof:height": "4.5", "roof:shape": "mansard"}},
+			{ID: "dome-cupola", Footprint: ngon(20, -25, 9, 8), Tags: map[string]string{"building:part": "yes", "min_height": "10", "height": "26", "roof:height": "9", "roof:shape": "dome"}},
+			{ID: "onion-turret", Footprint: ngon(-50, 45, 6, 6), Tags: map[string]string{"building:part": "yes", "height": "22", "roof:height": "7", "roof:shape": "onion"}},
+			{ID: "gambrel-barn", Footprint: rect(45, -35, 75, -17), Tags: map[string]string{"building": "barn", "height": "14", "roof:height": "5.5", "roof:shape": "gambrel"}},
+			{ID: "gambrel-across", Footprint: rect(45, -62, 75, -44), Tags: map[string]string{"building": "house", "height": "14", "roof:height": "5", "roof:shape": "gambrel", "roof:orientation": "across"}},
 			{ID: "u-pyramid-fallback", Footprint: uShape, Tags: map[string]string{"building": "yes", "height": "18", "roof:height": "6", "roof:shape": "pyramidal"}},
 		},
 	}
 
 	scene, err := Build(d, policy)
-	if err != nil || len(scene.Buildings) != 5 || len(scene.Issues) != 0 {
+	if err != nil || len(scene.Buildings) != 12 || len(scene.Issues) != 0 {
 		t.Fatalf("build roofs: buildings=%d issues=%v err=%v", len(scene.Buildings), scene.Issues, err)
 	}
 

@@ -76,7 +76,9 @@ silently truncate roads. Build budgets apply separately.
 Height resolution prefers `height`, then `building:levels` plus roof estimates,
 then the policy default (3 meters per floor, 9 meters per building).
 `Height.Source` retains the provenance. When `roof:shape` is `pyramidal`,
-`gabled`, or `skillion` (`RoofPyramidal`, `RoofGabled`, `RoofSkillion`),
+`gabled`, `skillion`, `hipped` (`half-hipped`), `mansard`, `dome` (`onion`), or
+`gambrel` (`RoofPyramidal`, `RoofGabled`, `RoofSkillion`, `RoofHipped`,
+`RoofMansard`, `RoofDome`, `RoofGambrel`),
 `Height.Eaves` separates the top of the vertical facade walls from the roof
 peak `Height.Top` using `roof:height`, `roof:levels`, or a single default roof
 level, honoring `roof:direction` (degrees or 16-point compass azimuths) and
@@ -89,9 +91,9 @@ a base at or above that top resets to ground.
 rings, either input winding, `multipolygon` courtyard relations (closed or
 multi-way stitched `outer` and `inner` rings, extruded with inward-facing
 courtyard walls), `type=building` part relations, and `flat` / `pyramidal` /
-`gabled` / `skillion` roof meshes (falling back cleanly to flat roofs when
-courtyard holes or non-chordable concave footprints prevent a single pitched
-crown) are supported. Building parts take precedence over containing outlines.
+`gabled` / `skillion` / `hipped` / `mansard` / `dome` / `gambrel` roof meshes
+(falling back cleanly to simpler pitched or flat roofs when courtyard holes or
+non-chordable concave footprints prevent a single crown) are supported. Building parts take precedence over containing outlines.
 When boundary-straddling buildings extend outside `Bounds`, `Scene.Ground`
 expands around them with a 14-meter apron.
 
@@ -150,10 +152,10 @@ the building triangle budget.
 Ways and stitched relation rings are limited to 512 source points. Outer and
 inner building rings must be closed and simple. Missing nodes, malformed ways,
 and incomplete or self-intersecting building relations are recorded through
-skipped counts or `Scene.Issues`. Curved/complex roof forms beyond
-`pyramidal`/`gabled`/`skillion` (such as `dome`, `onion`, or `mansard`) and
-nested island-in-courtyard (`outer` inside `inner`) multipolygons fall back to
-flat roofs or are omitted.
+skipped counts or `Scene.Issues`. Unmodeled curved roof forms (such as `round`
+or `saltbox`), courtyard roofs other than `skillion`/`flat`, and nested
+island-in-courtyard (`outer` inside `inner`) multipolygons fall back to flat
+roofs or are omitted.
 
 Scenes are caller-owned; treat them as immutable when shared with a renderer.
 Scene.Scale and Normalize provide uniform centering for chart adapters.

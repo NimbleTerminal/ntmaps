@@ -194,3 +194,99 @@ func TestTerrainGroundDrapeAndReplaceScene(t *testing.T) {
 		t.Fatal("3D terrain heightfield did not alter draped scene snapshot")
 	}
 }
+
+func TestBundledRoofSuiteAndTerrainDrapedStreetRibbons(t *testing.T) {
+	flatiron, err := Bundled()
+	if err != nil {
+		t.Fatal(err)
+	}
+	flatironScene, err := city.Build(flatiron, city.DefaultHeightPolicy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	domes := 0
+	for _, b := range flatironScene.Buildings {
+		if b.Height.RoofShape == city.RoofDome {
+			domes++
+		}
+	}
+	if domes < 2 {
+		t.Fatalf("expected Met Life Clock Tower dome cupolas in Flatiron, got %d", domes)
+	}
+
+	heidelberg, err := BundledHeidelberg()
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseHeid, err := city.Build(heidelberg, city.DefaultHeightPolicy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	demSrc, err := BundledTerrain()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer demSrc.Close()
+	heidScene, err := BuildTerrainScene(context.Background(), heidelberg, baseHeid, demSrc, tile.DEMTerrarium, tile.NewLoader(tile.Options{}), 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := map[city.RoofShape]int{}
+	for _, b := range heidelbergRoofVolumes(heidScene) {
+		counts[b.Height.RoofShape]++
+	}
+	for _, want := range []city.RoofShape{city.RoofGabled, city.RoofHipped, city.RoofMansard, city.RoofGambrel, city.RoofDome} {
+		if counts[want] == 0 {
+			t.Fatalf("Heidelberg scene missing extruded %q roof volumes: %+v", want, counts)
+		}
+	}
+
+	ribbons := buildStreetRibbonMesh(heidScene)
+	if len(ribbons.Indices) < 300 || len(ribbons.Indices)%3 != 0 {
+		t.Fatalf("unexpected street ribbon mesh: %d verts, %d indices", len(ribbons.Vertices), len(ribbons.Indices))
+	}
+	for i, v := range ribbons.Vertices {
+		groundZ := heidScene.GroundElevation(v.Position.X, v.Position.Y)
+		if v.Position.Z <= groundZ {
+			t.Fatalf("street ribbon vertex %d sits at or below terrain elevation: z=%g ground=%g", i, v.Position.Z, groundZ)
+		}
+	}
+
+	// Verify width scaling: a primary road emits a wider quad than a footway.
+	b, _ := city.Around(city.Coordinate{Lat: 40.7415, Lon: -73.989}, 120)
+	proj := city.Projection{Origin: b.Center()}
+	synth := city.Dataset{
+		Bounds: b,
+		Roads: []city.Road{
+			{ID: "way/1", Highway: "primary", Points: []city.Coordinate{proj.Unproject(-30, 0), proj.Unproject(30, 0)}, NodeIDs: []int64{1, 2}},
+			{ID: "way/2", Highway: "footway", Points: []city.Coordinate{proj.Unproject(30, -20), proj.Unproject(30, 20)}, NodeIDs: []int64{3, 2}},
+		},
+	}
+	synthScene, err := city.Build(synth, city.DefaultHeightPolicy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rm := buildStreetRibbonMesh(synthScene)
+	maxPrimaryHalfW := 0.0
+	maxFootwayHalfW := 0.0
+	for _, v := range rm.Vertices {
+		if v.Color == driveableColor {
+			if ay := v.Position.Y; ay > maxPrimaryHalfW {
+				maxPrimaryHalfW = ay
+			}
+		} else if v.Color == footwayColor {
+			dx := v.Position.X - 30.0
+			if dx < 0 {
+				dx = -dx
+			}
+			if dx > maxFootwayHalfW {
+				maxFootwayHalfW = dx
+			}
+		}
+	}
+	if !(maxPrimaryHalfW > 4.0 && maxFootwayHalfW < 1.2) {
+		t.Fatalf("expected width-scaled ribbons (primary halfW ~4.5m, footway halfW ~0.9m), got primary=%g footway=%g", maxPrimaryHalfW, maxFootwayHalfW)
+	}
+}
+
+func heidelbergRoofVolumes(s city.Scene) []city.Volume { return s.Buildings }

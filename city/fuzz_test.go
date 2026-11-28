@@ -38,7 +38,11 @@ func FuzzDecodeBuild(f *testing.F) {
 	f.Add([]byte(`{"elements":[
  {"type":"way","id":40,"geometry":[{"lat":0.001,"lon":0.001},{"lat":0.001,"lon":0.002},{"lat":0.002,"lon":0.002},{"lat":0.002,"lon":0.001},{"lat":0.001,"lon":0.001}],"tags":{"building":"yes","height":"24","roof:height":"6","roof:shape":"pyramidal"}},
  {"type":"way","id":41,"geometry":[{"lat":0.003,"lon":0.001},{"lat":0.003,"lon":0.003},{"lat":0.004,"lon":0.003},{"lat":0.004,"lon":0.001},{"lat":0.003,"lon":0.001}],"tags":{"building":"house","building:levels":"2","roof:shape":"gabled","roof:orientation":"across"}},
- {"type":"way","id":42,"geometry":[{"lat":0.005,"lon":0.001},{"lat":0.005,"lon":0.002},{"lat":0.006,"lon":0.002},{"lat":0.006,"lon":0.001},{"lat":0.005,"lon":0.001}],"tags":{"building":"yes","height":"15","roof:levels":"1","roof:shape":"skillion","roof:direction":"NW"}}
+ {"type":"way","id":42,"geometry":[{"lat":0.005,"lon":0.001},{"lat":0.005,"lon":0.002},{"lat":0.006,"lon":0.002},{"lat":0.006,"lon":0.001},{"lat":0.005,"lon":0.001}],"tags":{"building":"yes","height":"15","roof:levels":"1","roof:shape":"skillion","roof:direction":"NW"}},
+ {"type":"way","id":43,"geometry":[{"lat":0.001,"lon":0.004},{"lat":0.001,"lon":0.007},{"lat":0.002,"lon":0.007},{"lat":0.002,"lon":0.004},{"lat":0.001,"lon":0.004}],"tags":{"building":"yes","height":"18","roof:height":"5","roof:shape":"hipped"}},
+ {"type":"way","id":44,"geometry":[{"lat":0.003,"lon":0.004},{"lat":0.003,"lon":0.006},{"lat":0.0045,"lon":0.006},{"lat":0.0045,"lon":0.004},{"lat":0.003,"lon":0.004}],"tags":{"building":"apartments","height":"21","roof:height":"4","roof:shape":"mansard"}},
+ {"type":"way","id":45,"geometry":[{"lat":0.005,"lon":0.004},{"lat":0.005,"lon":0.005},{"lat":0.006,"lon":0.005},{"lat":0.006,"lon":0.004},{"lat":0.005,"lon":0.004}],"tags":{"building:part":"yes","height":"30","roof:height":"8","roof:shape":"dome"}},
+ {"type":"way","id":46,"geometry":[{"lat":0.007,"lon":0.004},{"lat":0.007,"lon":0.007},{"lat":0.008,"lon":0.007},{"lat":0.008,"lon":0.004},{"lat":0.007,"lon":0.004}],"tags":{"building":"barn","height":"14","roof:height":"5","roof:shape":"gambrel"}}
  ]}`))
 	f.Add([]byte(`{}`))
 	f.Add([]byte(`{"remark":"runtime error: Query timed out","elements":[]}`))
