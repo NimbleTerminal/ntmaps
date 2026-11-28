@@ -164,12 +164,19 @@ mv.SetTileSource(src)
 
 For vector data, `pmtiles.OpenRaw`, `OpenRawURL`, and `NewRaw` return a
 `RawArchive`. `ReadTileRaw(ctx, tile.ID{Z: z, X: x, Y: y})` returns decompressed
-tile bytes; `Header().TileType` identifies MVT versus raster, and `Metadata()`
-exposes the archive JSON (including `vector_layers` when present). The raw
-reader shares the archive size limits and directory cache. It does not implement
-`tile.Source`: MVT protobuf still needs a vector renderer before it can be
-displayed. The raster `Open` APIs continue to reject MVT archives. Remote reads
-require HTTP 206 and reject other statuses before reading their response bodies.
+tile bytes, while `DecodeMVT` / `RawArchive.ReadMVT` decode Mapbox Vector Tile
+2.1 (`.mvt`/`.pbf`) layers, typed properties, and geometries using only the Go
+standard library (`EncodeMVT` and `pmtiles.Write` with `TileType: pmtiles.TypeMVT`
+write vector tiles and archives for fixtures and tools). `RawArchive.ExtractCity`
+translates Protomaps Basemaps, OpenMapTiles, Shortbread, and OSM-tagged MVT
+buildings (including courtyard holes and building parts) and roads directly into
+a `city.Dataset` without Overpass or raster tiles (`cityview3d -vector-pmtiles`).
+`Header().TileType` identifies MVT versus raster, and `Metadata()` exposes the
+archive JSON (including `vector_layers` when present). The raw reader shares the
+archive size limits and directory cache. It does not implement `tile.Source` (no
+2D rasterizer is bundled), and the raster `Open` APIs continue to reject MVT
+archives. Remote reads require HTTP 206 and reject other statuses before reading
+their response bodies.
 
 Raster archives with uncompressed or gzip directories and PNG, JPEG or WebP tiles are supported (not AVIF), at the size of their tiles (the header does not say; `Options.TileSize` overrides); the attribution comes from the archive metadata. Try it with `./bin/ntmaps-mapview -pmtiles city.pmtiles`. `tile.FirstOf(archive, tile.OpenStreetMap())` puts an archive in front of an online provider, which is how the explorer serves its bundled Flatiron tiles offline. `pmtiles.Write` and the `internal/tools/pmtiles-fetch` tool build an archive for a small area from any XYZ provider; the download tool requires `-url` for a provider that permits offline downloads. OSMF tile servers prohibit archive building and prefetching.
 
@@ -435,16 +442,20 @@ draping is hidden (`m`) or exported via `-export`, streets, plazas, sidewalks,
 and crosswalks render as width-scaled, terrain-draped 3D ribbons; open/incomplete
 ways and invalid footprints are omitted and counted in the HUD.
 
-Load a local OSM Map API/Overpass JSON file with `-file path.json` (or pass
-`-stamford` for downtown Stamford, or `-heidelberg` for the bundled Heidelberg
-Castle & Altstadt hillside and pitched-roof showcase). An optional top-level
-`bounds` object uses `south`, `west`, `north`, `east` or OSM Map API `minlat`,
-`minlon`, `maxlat`, `maxlon`; otherwise supply `-lat`, `-lon`, and `-radius` to
-describe its neighborhood. Overpass geometry must be complete, not clipped. A
-single live neighborhood fetch is explicit:
+Load a local OSM Map API/Overpass JSON file with `-file path.json`, extract 3D
+buildings and roads directly from a local or HTTP-Range Protomaps/OpenMapTiles
+vector archive with `-vector-pmtiles path-or-url.pmtiles` (auto-centering on the
+archive when `-lat`/`-lon` are omitted), or pass `-stamford` for downtown
+Stamford or `-heidelberg` for the bundled Heidelberg Castle & Altstadt hillside
+and pitched-roof showcase. An optional top-level `bounds` object uses `south`,
+`west`, `north`, `east` or OSM Map API `minlat`, `minlon`, `maxlat`, `maxlon`;
+otherwise supply `-lat`, `-lon`, and `-radius` to describe its neighborhood.
+Overpass geometry must be complete, not clipped. A single live neighborhood
+fetch is explicit:
 
 ```sh
 ./bin/ntmaps-cityview3d -heidelberg -ground satellite -medium shm
+./bin/ntmaps-cityview3d -vector-pmtiles region.pmtiles -lat 40.7415 -lon -73.989 -radius 200
 ./bin/ntmaps-cityview3d -osm -lat 40.7415 -lon -73.989 -radius 200
 ./bin/ntmaps-cityview3d -ground satellite -medium shm
 ./bin/ntmaps-cityview3d -stamford -dem terrarium -medium shm \

@@ -57,7 +57,8 @@ headlessly and exit without opening a terminal or a GPU device:
     go -C examples run ./cityview3d -heidelberg -export-glb /tmp/heidelberg.glb
     go -C examples run ./cityview3d -heidelberg -export-3dtiles /tmp/heidelberg-3dtiles
 
-They work with `-file`, `-stamford`, `-heidelberg`, `-osm`, and `-dem` too:
+They work with `-file`, `-vector-pmtiles`, `-stamford`, `-heidelberg`, `-osm`,
+and `-dem` too:
 
 - `-export FILE.obj` writes a Wavefront OBJ file with one object per building
   (`building <osm id>`), a `ground` quad (or terrain mesh), and a width-scaled

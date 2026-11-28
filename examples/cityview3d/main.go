@@ -32,6 +32,45 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
+func loadVectorPMTiles(spec string, bounds city.Bounds, explicitBounds bool, radius float64) (city.Dataset, error) {
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+	var raw *pmtiles.RawArchive
+	var err error
+	lower := strings.ToLower(strings.TrimSpace(spec))
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		raw, err = pmtiles.OpenRawURL(spec, nil, demorun.UserAgent, pmtiles.Options{})
+	} else {
+		raw, err = pmtiles.OpenRaw(spec, pmtiles.Options{})
+	}
+	if err != nil {
+		return city.Dataset{}, err
+	}
+	defer raw.Close()
+
+	if !explicitBounds {
+		h := raw.Header()
+		cLat, cLon := h.CenterLat, h.CenterLon
+		if cLat == 0 && cLon == 0 && (h.MinLat != 0 || h.MaxLat != 0 || h.MinLon != 0 || h.MaxLon != 0) {
+			cLat = 0.5 * (h.MinLat + h.MaxLat)
+			cLon = 0.5 * (h.MinLon + h.MaxLon)
+		}
+		if c := (city.Coordinate{Lat: cLat, Lon: cLon}); c.Valid() && (cLat != 0 || cLon != 0) {
+			if autoBounds, bErr := city.Around(c, radius); bErr == nil {
+				bounds = autoBounds
+			}
+		}
+	}
+	d, err := raw.ExtractCity(ctx, bounds, pmtiles.CityOptions{})
+	if err != nil {
+		return city.Dataset{}, err
+	}
+	if d.Name == "" {
+		d.Name = spec
+	}
+	return d, nil
+}
+
 func load(file string, live, stamford, heidelberg bool, bounds city.Bounds, explicitBounds bool, client city.Client) (city.Dataset, error) {
 	if live {
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -77,6 +116,7 @@ func load(file string, live, stamford, heidelberg bool, bounds city.Bounds, expl
 func run() error {
 	geoURL := flag.String("geo-url", demorun.GeoURL(), "NTCloud geo service root (ending in /v1/geo)")
 	file := flag.String("file", "", "local OSM Map/Overpass JSON file (optional bounds object)")
+	vectorPMTiles := flag.String("vector-pmtiles", "", "extract 3D buildings and roads from a local or HTTP-Range MVT vector .pmtiles archive")
 	stamford := flag.Bool("stamford", false, "use the bundled Stamford, Connecticut neighborhood instead of Flatiron")
 	heidelberg := flag.Bool("heidelberg", false, "use the bundled Heidelberg Castle & Altstadt hillside/roof showcase (enables bundled 3D terrain unless -dem none)")
 	live := flag.Bool("osm", false, "download one small OSM neighborhood instead of using bundled data")
@@ -117,8 +157,11 @@ func run() error {
 	if *file != "" {
 		sources++
 	}
+	if *vectorPMTiles != "" {
+		sources++
+	}
 	if sources > 1 {
-		return fmt.Errorf("choose at most one of -osm, -stamford, -heidelberg, or -file")
+		return fmt.Errorf("choose at most one of -osm, -stamford, -heidelberg, -file, or -vector-pmtiles")
 	}
 	mode := chart.WebGPU
 	if *renderer == "software" {
@@ -136,7 +179,12 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	d, err := load(*file, *live, *stamford, *heidelberg, bounds, explicitBounds, demorun.NeighborhoodClient(*geoURL))
+	var d city.Dataset
+	if *vectorPMTiles != "" {
+		d, err = loadVectorPMTiles(*vectorPMTiles, bounds, explicitBounds, *radius)
+	} else {
+		d, err = load(*file, *live, *stamford, *heidelberg, bounds, explicitBounds, demorun.NeighborhoodClient(*geoURL))
+	}
 	if err != nil {
 		return err
 	}

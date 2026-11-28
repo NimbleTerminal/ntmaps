@@ -21,8 +21,11 @@ type WriteOptions struct {
 	// what an Archive reports as its credit.
 	Name, Attribution string
 
-	// TileType is TypePNG or TypeJPEG. Zero means PNG.
+	// TileType is TypePNG, TypeJPEG, TypeWebP, or TypeMVT. Zero means PNG.
 	TileType uint8
+
+	// TileCompression is CompressionNone (default when zero) or CompressionGzip.
+	TileCompression uint8
 
 	// Bounds and center are advisory; zero values are derived from the
 	// tiles.
@@ -44,6 +47,13 @@ func Write(w io.Writer, tiles map[tile.ID][]byte, o WriteOptions) error {
 	}
 	if o.TileType == 0 {
 		o.TileType = TypePNG
+	}
+	tileComp := o.TileCompression
+	if tileComp == 0 {
+		tileComp = CompressionNone
+	}
+	if tileComp != CompressionNone && tileComp != CompressionGzip {
+		return fmt.Errorf("%w: tile compression %d", ErrUnsupported, tileComp)
 	}
 	if o.LeafSize == 0 {
 		o.LeafSize = 4096
@@ -80,8 +90,12 @@ func Write(w io.Writer, tiles map[tile.ID][]byte, o WriteOptions) error {
 		sum := sha256.Sum256(k.data)
 		e, ok := offsets[sum]
 		if !ok {
-			e = Entry{Offset: uint64(len(tileData)), Length: uint32(len(k.data))}
-			tileData = append(tileData, k.data...)
+			stored := k.data
+			if tileComp == CompressionGzip {
+				stored = gzipBytes(k.data)
+			}
+			e = Entry{Offset: uint64(len(tileData)), Length: uint32(len(stored))}
+			tileData = append(tileData, stored...)
 			offsets[sum] = e
 			contents++
 		}
@@ -102,7 +116,13 @@ func Write(w io.Writer, tiles map[tile.ID][]byte, o WriteOptions) error {
 		root = entries
 	}
 	rootBytes := gzipBytes(EncodeDirectory(root))
-	metaJSON, _ := json.Marshal(map[string]any{"name": o.Name, "attribution": o.Attribution, "format": map[uint8]string{TypePNG: "png", TypeJPEG: "jpg"}[o.TileType]})
+	formatName := map[uint8]string{
+		TypeMVT:  "pbf",
+		TypePNG:  "png",
+		TypeJPEG: "jpg",
+		TypeWebP: "webp",
+	}[o.TileType]
+	metaJSON, _ := json.Marshal(map[string]any{"name": o.Name, "attribution": o.Attribution, "format": formatName})
 	meta := gzipBytes(metaJSON)
 
 	if o.MinLon == 0 && o.MaxLon == 0 && o.MinLat == 0 && o.MaxLat == 0 {
@@ -137,7 +157,7 @@ func Write(w io.Writer, tiles map[tile.ID][]byte, o WriteOptions) error {
 	put(88, uint64(contents))
 	h[96] = 1
 	h[97] = CompressionGzip
-	h[98] = CompressionNone
+	h[98] = tileComp
 	h[99] = o.TileType
 	h[100] = uint8(minZ)
 	h[101] = uint8(maxZ)

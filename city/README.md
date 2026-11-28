@@ -40,7 +40,11 @@ convert between WGS84 geodetic coordinates, ECEF meters, and local ENU meters
 Its JSON document must include
 `"bounds":{"south":40.74,"west":-73.991,"north":40.743,"east":-73.987}` or
 OSM Map API v0.6 `"bounds":{"minlat":40.74,"minlon":-73.991,"maxlat":40.743,"maxlon":-73.987}`.
-Use `DecodeWithBounds(reader, bounds)` to supply or override bounds.
+Use `DecodeWithBounds(reader, bounds)` to supply or override bounds. For offline
+or HTTP-Range vector tile archives (`.pmtiles`), `pmtiles.OpenRaw` /
+`OpenRawURL` plus `RawArchive.ExtractCity` in `nimbleterminal.dev/ntmaps/tile/pmtiles`
+decodes Mapbox Vector Tiles (Protomaps Basemaps, OpenMapTiles, Shortbread) directly
+into a `city.Dataset` without Overpass.
 
 `Client.Fetch(ctx, bounds)` retains the small-area editing Map API provider,
 limited to a 1.5 km neighborhood and a 25-second deadline.

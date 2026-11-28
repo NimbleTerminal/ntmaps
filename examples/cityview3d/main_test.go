@@ -1,10 +1,14 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
+	"testing"
+
 	"nimbleterminal.dev/ntmaps/city"
 	"nimbleterminal.dev/ntmaps/examples/internal/cityview"
 	"nimbleterminal.dev/ntmaps/tile"
-	"testing"
+	"nimbleterminal.dev/ntmaps/tile/pmtiles"
 )
 
 func TestBundledLoad(t *testing.T) {
@@ -87,5 +91,75 @@ func TestBundledStamfordGLBAnd3DTilesBake(t *testing.T) {
 	dir := t.TempDir()
 	if err := cityview.Write3DTiles(dir, d, scene, cityview.TilesetOptions{}); err != nil {
 		t.Fatalf("Write3DTiles Stamford: %v", err)
+	}
+}
+
+func TestLoadVectorPMTilesAutoCentersAndBuildsScene(t *testing.T) {
+	tid := tile.ID{Z: 15, X: 9649, Y: 12320}
+	mvtBytes, err := pmtiles.EncodeMVT(pmtiles.MVTTile{
+		Layers: []pmtiles.MVTLayer{
+			{
+				Name:   "buildings",
+				Extent: 4096,
+				Features: []pmtiles.MVTFeature{{
+					ID:   42,
+					Type: pmtiles.MVTGeomPolygon,
+					Tags: map[string]pmtiles.MVTValue{
+						"pmap:kind":  pmtiles.MVTStringVal("building"),
+						"height":     pmtiles.MVTDoubleVal(28),
+						"roof_shape": pmtiles.MVTStringVal("pyramidal"),
+					},
+					Polygons: []pmtiles.MVTPolygonFeature{{
+						Outer: []pmtiles.MVTPoint{{1800, 1800}, {2300, 1800}, {2300, 2300}, {1800, 2300}, {1800, 1800}},
+					}},
+				}},
+			},
+			{
+				Name:   "roads",
+				Extent: 4096,
+				Features: []pmtiles.MVTFeature{{
+					ID:   43,
+					Type: pmtiles.MVTGeomLineString,
+					Tags: map[string]pmtiles.MVTValue{
+						"pmap:kind": pmtiles.MVTStringVal("minor_road"),
+					},
+					Lines: [][]pmtiles.MVTPoint{{{1500, 2400}, {2600, 2400}}},
+				}},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	archivePath := filepath.Join(t.TempDir(), "neighborhood-mvt.pmtiles")
+	f, err := os.Create(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = pmtiles.Write(f, map[tile.ID][]byte{tid: mvtBytes}, pmtiles.WriteOptions{
+		Name:            "MVT Test Neighborhood",
+		Attribution:     "© OpenStreetMap contributors",
+		TileType:        pmtiles.TypeMVT,
+		TileCompression: pmtiles.CompressionGzip,
+	})
+	_ = f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Pass dummy default bounds with explicitBounds=false: loadVectorPMTiles
+	// should auto-center on the archive's CenterLat/CenterLon and extract the MVT scene.
+	dummy, _ := city.Around(city.Coordinate{Lat: 0, Lon: 0}, 200)
+	ds, err := loadVectorPMTiles(archivePath, dummy, false, 200)
+	if err != nil {
+		t.Fatalf("loadVectorPMTiles: %v", err)
+	}
+	scene, err := city.Build(ds, city.DefaultHeightPolicy())
+	if err != nil || len(scene.Buildings) != 1 || len(scene.Roads) == 0 {
+		t.Fatalf("built MVT scene: buildings=%d roads=%d err=%v", len(scene.Buildings), len(scene.Roads), err)
+	}
+	if scene.Buildings[0].Height.RoofShape != city.RoofPyramidal {
+		t.Fatalf("expected pyramidal roof from MVT, got %+v", scene.Buildings[0].Height)
 	}
 }

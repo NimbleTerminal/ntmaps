@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Add a zero-dependency Mapbox Vector Tile 2.1 wire decoder/encoder and offline
+  `city.Dataset` extractor to `tile/pmtiles` (`DecodeMVT`, `DecodeMVTWithLimits`,
+  `EncodeMVT`, `MVTProject`, `RawArchive.ReadMVT`, `RawArchive.ExtractCity`, and
+  `WriteOptions{TileType: TypeMVT, TileCompression: CompressionGzip}`),
+  translating Protomaps Basemaps, OpenMapTiles, Shortbread, and OSM-tagged MVT
+  buildings (with courtyard holes, building parts, and cross-tile buffer
+  deduplication) and roads (clipped to tile boundaries with welded junction
+  `NodeID`s) directly into 3D scenes, plus `-vector-pmtiles` in
+  `examples/cityview3d` and fuzz targets (`FuzzDecodeMVT`, `FuzzExtractCity`).
 - Add deterministic binary glTF 2.0 (`-export-glb` / `cityview.WriteGLB` /
   `EncodeGLB`) and multi-LOD OGC 3D Tiles 1.1 (`-export-3dtiles` /
   `cityview.Bake3DTiles` / `Write3DTiles`) baking in `examples/cityview3d` and
