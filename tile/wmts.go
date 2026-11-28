@@ -10,6 +10,7 @@ import (
 	"image/color"
 	"io"
 	"maps"
+	"math"
 	"math/bits"
 	"net/http"
 	"net/url"
@@ -254,6 +255,7 @@ type WMTSCapabilities struct {
 type WMTSLayer struct {
 	Identifier     string
 	Title          string
+	WGS84Bounds    *[4]float64 // optional [west, south, east, north] in degrees
 	Styles         []WMTSStyle
 	Formats        []string
 	Dimensions     []WMTSDimension
@@ -330,10 +332,14 @@ type xmlCapabilities struct {
 	} `xml:"OperationsMetadata"`
 	Contents struct {
 		Layers []struct {
-			Identifier string   `xml:"Identifier"`
-			Title      string   `xml:"Title"`
-			Formats    []string `xml:"Format"`
-			Styles     []struct {
+			Identifier       string   `xml:"Identifier"`
+			Title            string   `xml:"Title"`
+			Formats          []string `xml:"Format"`
+			WGS84BoundingBox []struct {
+				LowerCorner string `xml:"LowerCorner"`
+				UpperCorner string `xml:"UpperCorner"`
+			} `xml:"WGS84BoundingBox"`
+			Styles []struct {
 				Identifier string `xml:"Identifier"`
 				IsDefault  bool   `xml:"isDefault,attr"`
 			} `xml:"Style"`
@@ -437,6 +443,12 @@ func ParseWMTSCapabilities(r io.Reader) (*WMTSCapabilities, error) {
 		layer := WMTSLayer{
 			Identifier: id,
 			Title:      plainText(l.Title),
+		}
+		for _, bb := range l.WGS84BoundingBox {
+			if b, ok := parseWGS84BoundingBox(bb.LowerCorner, bb.UpperCorner); ok {
+				layer.WGS84Bounds = &b
+				break
+			}
 		}
 		for _, f := range l.Formats {
 			if f = strings.TrimSpace(f); f != "" {
@@ -563,6 +575,9 @@ func (c *WMTSCapabilities) NewSource(o WMTSOptions) (WMTS, error) {
 		}
 		chosenLayer, chosenLink, chosenSet = l, link, set
 		tileSize, minZoom, maxZoom, matrixIDs, limits = sz, minZ, maxZ, ids, lims
+		if limits == nil && l.WGS84Bounds != nil {
+			limits = wgs84BoundsToMatrixLimits(*l.WGS84Bounds, matrixIDs)
+		}
 		_ = chosenLink
 		break
 	}
@@ -739,11 +754,80 @@ func resolveMercatorMatrices(set WMTSTileMatrixSet, rawLimits map[string]MatrixL
 	return tileSize, minZoom, maxZoom, ids, limits, nil
 }
 
-var preferredRasterFormats = []string{"image/png", "image/webp", "image/jpeg"}
+// preferredRasterFormats orders raster MIME types advertised by WMTS and OGC
+// API - Tiles servers, including ArcGIS mixed JPEG/PNG ("image/jpgpng") and
+// OGC/GeoServer mixed or bit-depth PNG variants. Decode sniffs actual image
+// magic bytes on each tile response.
+var preferredRasterFormats = []string{
+	"image/png",
+	"image/png32",
+	"image/png24",
+	"image/png8",
+	"image/webp",
+	"image/jpgpng",
+	"image/vnd.jpeg-png",
+	"image/vnd.jpeg-png8",
+	"image/jpeg",
+	"image/jpg",
+}
 
 func supportedRasterFormat(mime string) bool {
 	base := strings.ToLower(strings.TrimSpace(strings.SplitN(mime, ";", 2)[0]))
-	return base == "image/png" || base == "image/webp" || base == "image/jpeg" || base == "image/jpg"
+	for _, want := range preferredRasterFormats {
+		if base == want {
+			return true
+		}
+	}
+	return false
+}
+
+func parseWGS84BoundingBox(lower, upper string) ([4]float64, bool) {
+	lf := strings.Fields(lower)
+	uf := strings.Fields(upper)
+	if len(lf) < 2 || len(uf) < 2 {
+		return [4]float64{}, false
+	}
+	west, err1 := strconv.ParseFloat(lf[0], 64)
+	south, err2 := strconv.ParseFloat(lf[1], 64)
+	east, err3 := strconv.ParseFloat(uf[0], 64)
+	north, err4 := strconv.ParseFloat(uf[1], 64)
+	if err1 != nil || err2 != nil || err3 != nil || err4 != nil {
+		return [4]float64{}, false
+	}
+	if math.IsNaN(west) || math.IsNaN(south) || math.IsNaN(east) || math.IsNaN(north) ||
+		math.IsInf(west, 0) || math.IsInf(south, 0) || math.IsInf(east, 0) || math.IsInf(north, 0) {
+		return [4]float64{}, false
+	}
+	if west < -180 || east > 180 || west > east || south < -90 || north > 90 || south > north {
+		return [4]float64{}, false
+	}
+	return [4]float64{west, south, east, north}, true
+}
+
+func wgs84BoundsToMatrixLimits(b [4]float64, matrixIDs map[int]string) map[int]MatrixLimits {
+	west, south, east, north := b[0], b[1], b[2], b[3]
+	if west <= -179.9 && east >= 179.9 && south <= -85 && north >= 85 {
+		return nil
+	}
+	limits := make(map[int]MatrixLimits, len(matrixIDs))
+	for z := range matrixIDs {
+		if z < 0 || z > MaxCoverZoom {
+			continue
+		}
+		n := 1 << uint(z)
+		minX, minY, _ := Project(north, west, z, 1)
+		maxX, maxY, _ := Project(south, east, z, 1)
+		limits[z] = MatrixLimits{
+			MinCol: max(0, min(n-1, int(math.Floor(minX)))),
+			MaxCol: max(0, min(n-1, int(math.Floor(maxX)))),
+			MinRow: max(0, min(n-1, int(math.Floor(minY)))),
+			MaxRow: max(0, min(n-1, int(math.Floor(maxY)))),
+		}
+	}
+	if len(limits) == 0 {
+		return nil
+	}
+	return limits
 }
 
 func pickWMTSResource(layer WMTSLayer, kvpHref, requestedFormat string) (urlStr, format string, err error) {
@@ -1010,9 +1094,12 @@ func fetchTileHTTP(ctx context.Context, tileURL string, client *http.Client, use
 		return result, ErrNotFound
 	case resp.StatusCode == http.StatusBadRequest:
 		// WMTS 1.0.0 Table 24 returns HTTP 400 with exceptionCode="TileOutOfRange"
-		// when a requested tile lies outside a layer's sparse coverage.
+		// when a requested tile lies outside a layer's sparse coverage; ArcGIS
+		// ImageServer/MapServer WMTS endpoints return HTTP 400 "Invalid URL" HTML
+		// for uncached tiles outside the raster footprint.
 		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		if bytes.Contains(snippet, []byte("TileOutOfRange")) {
+		if bytes.Contains(snippet, []byte("TileOutOfRange")) ||
+			(bytes.Contains(snippet, []byte("ArcGIS REST")) && bytes.Contains(snippet, []byte("Invalid URL"))) {
 			return result, ErrNotFound
 		}
 		shown := tileURL

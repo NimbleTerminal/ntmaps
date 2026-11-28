@@ -405,12 +405,14 @@ func pickOGCItemTemplate(links []ogcLink, requestedFormat string) (string, error
 func matchesFormatExtension(href, mime string) bool {
 	path := strings.ToLower(strings.SplitN(href, "?", 2)[0])
 	switch strings.ToLower(mime) {
-	case "image/png":
+	case "image/png", "image/png8", "image/png24", "image/png32":
 		return strings.HasSuffix(path, ".png")
 	case "image/webp":
 		return strings.HasSuffix(path, ".webp")
 	case "image/jpeg", "image/jpg":
 		return strings.HasSuffix(path, ".jpg") || strings.HasSuffix(path, ".jpeg")
+	case "image/jpgpng", "image/vnd.jpeg-png", "image/vnd.jpeg-png8":
+		return strings.HasSuffix(path, ".jpgpng")
 	}
 	return false
 }

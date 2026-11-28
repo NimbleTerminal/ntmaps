@@ -297,17 +297,21 @@ func TestWMTSCapabilitiesKVPSelectionAndValidation(t *testing.T) {
 		t.Fatal("accepted plain HTTP with bearer token")
 	}
 
-	// ArcGIS Server lists custom EPSG:3857 "default028mm" before "GoogleMapsCompatible";
-	// NewSource must prefer GoogleMapsCompatible automatically.
-	arcgisXML := `<Capabilities>
+	// ArcGIS ImageServer WMTS lists custom EPSG:3857 "default028mm" before
+	// "GoogleMapsCompatible", advertises ONLY "image/jpgpng", and gives
+	// WGS84BoundingBox without TileMatrixSetLimits.
+	arcgisXML := `<Capabilities xmlns:ows="http://www.opengis.net/ows/1.1">
 	  <Contents>
 	    <Layer>
 	      <Identifier>Ortho_2023_tiled</Identifier>
+	      <ows:WGS84BoundingBox crs="urn:ogc:def:crs:OGC:2:84">
+	        <ows:LowerCorner>-73.738863 40.973763</ows:LowerCorner>
+	        <ows:UpperCorner>-71.778356 42.059769</ows:UpperCorner>
+	      </ows:WGS84BoundingBox>
 	      <Format>image/jpgpng</Format>
-	      <Format>image/png</Format>
 	      <TileMatrixSetLink><TileMatrixSet>default028mm</TileMatrixSet></TileMatrixSetLink>
 	      <TileMatrixSetLink><TileMatrixSet>GoogleMapsCompatible</TileMatrixSet></TileMatrixSetLink>
-	      <ResourceURL format="image/png" resourceType="tile" template="https://cteco.example/WMTS/tile/1.0.0/Ortho_2023_tiled/{Style}/{TileMatrixSet}/{TileMatrix}/{TileRow}/{TileCol}.png"/>
+	      <ResourceURL format="image/jpgpng" resourceType="tile" template="https://cteco.example/WMTS/tile/1.0.0/Ortho_2023_tiled/{Style}/{TileMatrixSet}/{TileMatrix}/{TileRow}/{TileCol}"/>
 	    </Layer>
 	    <TileMatrixSet>
 	      <Identifier>default028mm</Identifier>
@@ -318,7 +322,7 @@ func TestWMTSCapabilitiesKVPSelectionAndValidation(t *testing.T) {
 	      <Identifier>GoogleMapsCompatible</Identifier>
 	      <SupportedCRS>urn:ogc:def:crs:EPSG::3857</SupportedCRS>
 	      <WellKnownScaleSet>urn:ogc:def:wkss:OGC:1.0:GoogleMapsCompatible</WellKnownScaleSet>
-	      <TileMatrix><Identifier>0</Identifier><TileWidth>256</TileWidth><TileHeight>256</TileHeight><MatrixWidth>1</MatrixWidth><MatrixHeight>1</MatrixHeight></TileMatrix>
+	      <TileMatrix><Identifier>14</Identifier><TileWidth>256</TileWidth><TileHeight>256</TileHeight><MatrixWidth>16384</MatrixWidth><MatrixHeight>16384</MatrixHeight></TileMatrix>
 	    </TileMatrixSet>
 	  </Contents>
 	</Capabilities>`
@@ -327,8 +331,11 @@ func TestWMTSCapabilitiesKVPSelectionAndValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	arcSrc, err := arcCaps.NewSource(WMTSOptions{})
-	if err != nil || arcSrc.TileMatrixSet != "GoogleMapsCompatible" {
-		t.Fatalf("expected GoogleMapsCompatible preference, got %+v err=%v", arcSrc, err)
+	if err != nil || arcSrc.TileMatrixSet != "GoogleMapsCompatible" || arcSrc.Format != "image/jpgpng" {
+		t.Fatalf("expected GoogleMapsCompatible + image/jpgpng, got %+v err=%v", arcSrc, err)
+	}
+	if !arcSrc.inRange(ID{Z: 14, X: 4845, Y: 6139}) || arcSrc.inRange(ID{Z: 14, X: 4824, Y: 6160}) {
+		t.Fatalf("expected WGS84BoundingBox limits to include Stamford and exclude Manhattan: %+v", arcSrc.Limits)
 	}
 }
 
