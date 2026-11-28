@@ -40,7 +40,6 @@ func SampleFS() fs.FS {
 		125,
 	}
 
-	groundSlate := [4]uint8{44, 55, 64, 255}
 	plazaStone := [4]uint8{84, 96, 106, 255}
 	viaductDeck := [4]uint8{108, 118, 128, 255}
 	stationSand := [4]uint8{212, 172, 122, 255}
@@ -51,10 +50,8 @@ func SampleFS() fs.FS {
 	parkGreen := [4]uint8{62, 112, 82, 255}
 
 	coarse := []boxSpec{
-		// Full ground pad & I-95 corridor slab
-		{-160, -160, -2, 160, 160, 0, groundSlate},
+		// I-95 corridor viaduct & coarse quadrant massing blocks
 		{-160, -18, 0, 160, 18, 9, viaductDeck},
-		// Coarse quadrant massing blocks
 		{-130, 35, 0, -25, 130, 62, towerGlass},
 		{25, 35, 0, 130, 125, 84, towerBrick},
 		{-125, -130, 0, -20, -32, 34, stationSand},
@@ -62,7 +59,6 @@ func SampleFS() fs.FS {
 	}
 
 	nw := []boxSpec{
-		{-160, 0, -2, 0, 160, 0, groundSlate},
 		{-160, 0, 0, 0, 16, 9, viaductDeck},
 		{-155, 15, 9, -5, 17, 11, plazaStone},
 		// Stepped Stamford Plaza corporate complex (NW)
@@ -75,7 +71,6 @@ func SampleFS() fs.FS {
 	}
 
 	ne := []boxSpec{
-		{0, 0, -2, 160, 160, 0, groundSlate},
 		{0, 0, 0, 160, 16, 9, viaductDeck},
 		{5, 15, 9, 155, 17, 11, plazaStone},
 		// Landmark Landmark/Tresser Twin Towers (NE)
@@ -88,7 +83,6 @@ func SampleFS() fs.FS {
 	}
 
 	sw := []boxSpec{
-		{-160, -160, -2, 0, 0, 0, groundSlate},
 		{-160, -16, 0, 0, 0, 9, viaductDeck},
 		{-155, -17, 9, -5, -15, 11, plazaStone},
 		// Stamford Transportation Center concourse, bridge, & garage (SW)
@@ -100,7 +94,6 @@ func SampleFS() fs.FS {
 	}
 
 	se := []boxSpec{
-		{0, -160, -2, 160, 0, 0, groundSlate},
 		{0, -16, 0, 160, 0, 9, viaductDeck},
 		{5, -17, 9, 155, -15, 11, plazaStone},
 		// South End / Harbor gateway towers & green courtyard (SE)

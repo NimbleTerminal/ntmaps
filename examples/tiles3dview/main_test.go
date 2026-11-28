@@ -1,15 +1,22 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"image"
+	"image/color"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
 	"nimbleterminal.dev/nt3d"
+	nt3dtiles3d "nimbleterminal.dev/nt3d/tiles3d"
 	nt3dtiles3dscene "nimbleterminal.dev/nt3d/tiles3d/scene"
+	"nimbleterminal.dev/ntmaps/examples/internal/cityview"
 	"nimbleterminal.dev/ntmaps/examples/internal/tiles3d"
+	"nimbleterminal.dev/ntmaps/tile"
 	picture "nimbleterminal.dev/ntpicture"
 )
 
@@ -89,5 +96,118 @@ func TestTiles3DViewBundledSnapshotAndExport(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "tileset.json")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+type syntheticTiles3DOrtho struct{}
+
+func (syntheticTiles3DOrtho) Info() tile.Info {
+	return tile.Info{Name: "test-ortho", Attribution: "Test Ortho Credit", TileSize: 256, MaxZoom: 18}
+}
+
+func (syntheticTiles3DOrtho) Tile(_ context.Context, id tile.ID) (image.Image, error) {
+	img := image.NewRGBA(image.Rect(0, 0, 256, 256))
+	c := color.RGBA{R: uint8(60 + (id.X*41)%150), G: uint8(90 + (id.Y*67)%140), B: 175, A: 255}
+	for y := 0; y < 256; y++ {
+		for x := 0; x < 256; x++ {
+			img.SetRGBA(x, y, c)
+		}
+	}
+	return img, nil
+}
+
+func TestTiles3DViewGroundDrapeTerrainAndSourceValidation(t *testing.T) {
+	for _, style := range []string{"", "slate", "osm", "light", "dark", "topo", "satellite", "usgs"} {
+		_, _, show, _, cleanup, err := tiles3d.OpenGroundSource(style, "", "", "", "")
+		if err != nil || !show {
+			t.Fatalf("style %q failed: show=%v err=%v", style, show, err)
+		}
+		cleanup()
+	}
+	if _, _, show, _, cleanup, err := tiles3d.OpenGroundSource("none", "", "", "", ""); err != nil || show {
+		cleanup()
+		t.Fatalf("expected -ground none to hide ground, got show=%v err=%v", show, err)
+	}
+	if _, _, _, _, _, err := tiles3d.OpenGroundSource("satellite", "", "https://geo.example/wmts/{TileMatrix}/{TileRow}/{TileCol}", "", ""); err == nil {
+		t.Fatal("accepted conflicting -ground and -wmts flags")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	scene := nt3d.NewScene()
+	ts, err := nt3dtiles3dscene.Open(ctx, scene, nt3dtiles3d.FS(tiles3d.SampleFS()), "tileset.json", nt3dtiles3dscene.Options{Frame: tiles3d.SampleFrame()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := newModel(ctx, cancel, scene, ts, "Stamford", nt3d.Software, picture.KittyMediumDirect)
+	defer m.Close()
+	m.Update(tea.WindowSizeMsg{Width: 150, Height: 36})
+	if err := ts.Settle(ctx, m.widget.Camera(), 320, 200); err != nil {
+		t.Fatal(err)
+	}
+
+	bundledDEM, err := cityview.BundledTerrain()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bundledDEM.Close()
+	m.demSource = bundledDEM
+
+	snap := func() []byte {
+		t.Helper()
+		img, mode, err := m.widget.Snapshot(320, 200)
+		if err != nil || mode != nt3d.Software {
+			t.Fatalf("snapshot: mode=%v err=%v", mode, err)
+		}
+		return bytes.Clone(img.(*image.RGBA).Pix)
+	}
+
+	slatePix := snap()
+
+	drape, err := tiles3d.RenderGround(ctx, m.groundPlan.Bounds, syntheticTiles3DOrtho{}, m.tileLoader, "Ortho")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.drape = drape
+	m.applyGroundScene()
+	drapedPix := snap()
+	if bytes.Equal(slatePix, drapedPix) {
+		t.Fatal("draped orthoimagery did not alter rendered 3D Tiles scene")
+	}
+	if view := m.View().Content; !strings.Contains(view, "ground: Ortho") || !strings.Contains(view, "Test Ortho Credit") {
+		t.Fatalf("missing ground label or attribution in HUD:\n%s", view)
+	}
+
+	// 'm' hides and restores the ground mesh.
+	m.Update(tea.KeyPressMsg{Code: 'm', Text: "m"})
+	if m.showGround || !strings.Contains(m.View().Content, "ground: hidden") {
+		t.Fatal("'m' did not hide ground mesh")
+	}
+	hiddenPix := snap()
+	if bytes.Equal(drapedPix, hiddenPix) {
+		t.Fatal("hiding ground mesh did not change rendered scene")
+	}
+	m.Update(tea.KeyPressMsg{Code: 'm', Text: "m"})
+	if !m.showGround || !bytes.Equal(drapedPix, snap()) {
+		t.Fatal("second 'm' did not restore draped ground")
+	}
+
+	// 'T' loads offline Stamford DEM terrain onto the ground mesh and 'T' again flattens it.
+	_, demCmd := m.Update(tea.KeyPressMsg{Code: 'T', Text: "T"})
+	if demCmd == nil {
+		t.Fatal("expected DEM load command on 'T'")
+	}
+	demMsg := demCmd()
+	m.Update(demMsg)
+	if !m.useTerrain || m.demGrid == nil || !strings.Contains(m.View().Content, "+ terrain") {
+		t.Fatalf("expected 3D terrain active in HUD:\n%s", m.View().Content)
+	}
+	if bytes.Equal(drapedPix, snap()) {
+		t.Fatal("3D DEM terrain did not alter ground surface")
+	}
+	m.Update(tea.KeyPressMsg{Code: 'T', Text: "T"})
+	if m.useTerrain || strings.Contains(m.View().Content, "+ terrain") {
+		t.Fatal("second 'T' did not return to flat ground")
 	}
 }

@@ -1,7 +1,7 @@
 // tiles3dview streams an OGC 3D Tiles 1.1 tileset into an nt3d/widget scene
 // in WGS84 local ENU meters, through nt3d/tiles3d and nt3d/tiles3d/scene.
-// Without -tileset, it opens a bundled multi-LOD downtown Stamford, CT
-// tileset offline.
+// Without -tileset or -tileset-id, it opens a bundled multi-LOD downtown
+// Stamford, CT tileset offline.
 package main
 
 import (
@@ -28,8 +28,10 @@ import (
 	nt3dtiles3d "nimbleterminal.dev/nt3d/tiles3d"
 	nt3dtiles3dscene "nimbleterminal.dev/nt3d/tiles3d/scene"
 	nt3dwidget "nimbleterminal.dev/nt3d/widget"
+	"nimbleterminal.dev/ntmaps/examples/internal/cityview"
 	"nimbleterminal.dev/ntmaps/examples/internal/demorun"
 	"nimbleterminal.dev/ntmaps/examples/internal/tiles3d"
+	"nimbleterminal.dev/ntmaps/tile"
 	picture "nimbleterminal.dev/ntpicture"
 )
 
@@ -40,17 +42,47 @@ func streamTick() tea.Cmd {
 	return tea.Tick(50*time.Millisecond, func(time.Time) tea.Msg { return streamMsg{} })
 }
 
+type groundLoadedMsg struct {
+	generation uint64
+	styleIdx   int
+	drape      *tiles3d.GroundDrape
+	err        error
+}
+
+type demLoadedMsg struct {
+	generation uint64
+	dem        *tile.DEMGrid
+	err        error
+}
+
 type model struct {
-	ctx        context.Context
-	cancel     context.CancelFunc
-	widget     *nt3dwidget.Model
-	tiles      *nt3dtiles3dscene.Tileset
-	stats      nt3dtiles3dscene.Stats
-	label      string
-	initialCam nt3d.Camera
-	lastErr    error
-	width      int
-	height     int
+	ctx         context.Context
+	cancel      context.CancelFunc
+	scene       *nt3d.Scene
+	widget      *nt3dwidget.Model
+	tiles       *nt3dtiles3dscene.Tileset
+	stats       nt3dtiles3dscene.Stats
+	label       string
+	initialCam  nt3d.Camera
+	lastErr     error
+	width       int
+	height      int
+	tileLoader  *tile.Loader
+	groundPlan  tiles3d.GroundPlan
+	groundNode  nt3d.NodeID
+	showGround  bool
+	drape       *tiles3d.GroundDrape
+	styleIdx    int
+	drapeGen    uint64
+	drapeCancel context.CancelFunc
+	demGrid     *tile.DEMGrid
+	useTerrain  bool
+	terrainGrid int
+	demSource   tile.Source
+	demEncoding tile.DEMEncoding
+	geoURL      string
+	demGen      uint64
+	demCancel   context.CancelFunc
 	// The size in pixels of the last frame drawn, noted where the frame is
 	// made; zero until there is one.
 	frameWidth  atomic.Int64
@@ -59,7 +91,29 @@ type model struct {
 
 func newModel(ctx context.Context, cancel context.CancelFunc, scene *nt3d.Scene, tiles *nt3dtiles3dscene.Tileset, label string, mode nt3d.RenderMode, medium picture.KittyMedium) *model {
 	cam := defaultCameraFor(tiles)
-	m := &model{ctx: ctx, cancel: cancel, tiles: tiles, label: label, initialCam: cam, width: 90, height: 30}
+	box, hasBox := tiles.Bounds()
+	plan := tiles3d.PlanGround(tiles.Frame(), box, hasBox)
+	tileDir := ""
+	if runtime.GOOS != "js" {
+		tileDir = tile.DefaultDir()
+	}
+	m := &model{
+		ctx:         ctx,
+		cancel:      cancel,
+		scene:       scene,
+		tiles:       tiles,
+		label:       label,
+		initialCam:  cam,
+		width:       90,
+		height:      30,
+		tileLoader:  tile.NewLoader(tile.Options{Dir: tileDir}),
+		groundPlan:  plan,
+		showGround:  true,
+		styleIdx:    -1,
+		terrainGrid: 32,
+		geoURL:      demorun.GeoURL(),
+	}
+	m.applyGroundScene()
 	m.widget = nt3dwidget.New(
 		scene,
 		90, 26,
@@ -74,6 +128,126 @@ func newModel(ctx context.Context, cancel context.CancelFunc, scene *nt3d.Scene,
 		}),
 	)
 	return m
+}
+
+func (m *model) applyGroundScene() {
+	if !m.showGround {
+		if m.groundNode != 0 {
+			_ = m.scene.SetVisible(m.groundNode, false)
+		}
+		return
+	}
+	var activeDEM *tile.DEMGrid
+	if m.useTerrain {
+		activeDEM = m.demGrid
+	}
+	geom := tiles3d.BuildGroundGeometry(m.groundPlan, activeDEM, m.terrainGrid, m.drape)
+	id, err := m.scene.SetGeometry("ground", geom)
+	if err != nil {
+		m.lastErr = err
+		return
+	}
+	m.groundNode = id
+	_ = m.scene.SetNodeOrigin(id, m.groundPlan.Origin())
+	_ = m.scene.SetVisible(id, true)
+}
+
+func (m *model) syncGround() tea.Cmd {
+	m.applyGroundScene()
+	if m.widget != nil {
+		return m.widget.Refresh()
+	}
+	return nil
+}
+
+func (m *model) stopGroundLoads() {
+	m.drapeGen++
+	if m.drapeCancel != nil {
+		m.drapeCancel()
+		m.drapeCancel = nil
+	}
+	m.demGen++
+	if m.demCancel != nil {
+		m.demCancel()
+		m.demCancel = nil
+	}
+}
+
+func (m *model) cycleGroundStyle() tea.Cmd {
+	if !m.groundPlan.ValidGeo || len(tiles3d.Styles) == 0 {
+		return nil
+	}
+	m.drapeGen++
+	if m.drapeCancel != nil {
+		m.drapeCancel()
+		m.drapeCancel = nil
+	}
+	m.styleIdx = (m.styleIdx + 1) % len(tiles3d.Styles)
+	m.showGround = true
+	st := tiles3d.Styles[m.styleIdx]
+	src := st.Source()
+	bounds := m.groundPlan.Bounds
+	loader := m.tileLoader
+	gen := m.drapeGen
+	idx := m.styleIdx
+	ctx, cancel := context.WithTimeout(m.ctx, 20*time.Second)
+	m.drapeCancel = cancel
+	return func() tea.Msg {
+		defer cancel()
+		drape, err := tiles3d.RenderGround(ctx, bounds, src, loader, st.Name)
+		return groundLoadedMsg{generation: gen, styleIdx: idx, drape: drape, err: err}
+	}
+}
+
+func (m *model) toggleTerrain() tea.Cmd {
+	if !m.groundPlan.ValidGeo {
+		return nil
+	}
+	m.useTerrain = !m.useTerrain
+	m.showGround = true
+	if !m.useTerrain || m.demGrid != nil {
+		m.demGen++
+		if m.demCancel != nil {
+			m.demCancel()
+			m.demCancel = nil
+		}
+		return m.syncGround()
+	}
+	m.demGen++
+	if m.demCancel != nil {
+		m.demCancel()
+		m.demCancel = nil
+	}
+	src := m.demSource
+	enc := m.demEncoding
+	cleanup := func() {}
+	if !tile.Fetchable(src) {
+		var err error
+		src, enc, cleanup, err = cityview.OpenDEMSource("auto", "", m.geoURL)
+		if err != nil || !tile.Fetchable(src) {
+			cleanup()
+			m.useTerrain = false
+			return nil
+		}
+	}
+	b := m.groundPlan.Bounds
+	const pad = 0.0005
+	south, north := max(-85.0, b.South-pad), min(85.0, b.North+pad)
+	west, east := max(-180.0, b.West-pad), min(180.0, b.East+pad)
+	loader := m.tileLoader
+	gen := m.demGen
+	ctx, cancel := context.WithTimeout(m.ctx, 20*time.Second)
+	m.demCancel = cancel
+	return func() tea.Msg {
+		defer cancel()
+		defer cleanup()
+		dem, err := tile.LoadDEM(ctx, south, west, north, east, tile.DEMOptions{
+			Source:   src,
+			Loader:   loader,
+			Encoding: enc,
+		})
+		return demLoadedMsg{generation: gen, dem: dem, err: err}
+	}
 }
 
 // defaultCameraFor looks at the tileset's root from above its south-east,
@@ -151,6 +325,36 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, streamTick()
 
+	case groundLoadedMsg:
+		if v.generation != m.drapeGen {
+			return m, nil
+		}
+		m.drapeCancel = nil
+		if v.err != nil {
+			m.lastErr = v.err
+			return m, m.widget.Refresh()
+		}
+		m.drape = v.drape
+		m.styleIdx = v.styleIdx
+		m.showGround = true
+		return m, m.syncGround()
+
+	case demLoadedMsg:
+		if v.generation != m.demGen {
+			return m, nil
+		}
+		m.demCancel = nil
+		if v.err != nil {
+			m.useTerrain = false
+			m.lastErr = v.err
+			return m, m.widget.Refresh()
+		}
+		m.demGrid = v.dem
+		if !m.useTerrain {
+			return m, nil
+		}
+		return m, m.syncGround()
+
 	case tea.MouseMsg:
 		if wheel, ok := v.(tea.MouseWheelMsg); ok && wheel.Button != tea.MouseWheelUp && wheel.Button != tea.MouseWheelDown {
 			return m, nil
@@ -162,8 +366,16 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		c := m.widget.Camera()
 		switch v.String() {
 		case "q", "ctrl+c":
+			m.stopGroundLoads()
 			m.cancel()
 			return m, tea.Sequence(m.widget.Dispose(), tea.Quit)
+		case "m":
+			m.showGround = !m.showGround
+			return m, m.syncGround()
+		case "S":
+			return m, m.cycleGroundStyle()
+		case "T":
+			return m, m.toggleTerrain()
 		case "left", "h":
 			c.Azimuth -= 5
 			return m, m.widget.SetCamera(c)
@@ -234,6 +446,20 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
+func (m *model) groundStatus() string {
+	if !m.showGround {
+		return "ground: hidden"
+	}
+	suffix := ""
+	if m.useTerrain && m.demGrid != nil {
+		suffix = " + terrain"
+	}
+	if m.drape != nil {
+		return fmt.Sprintf("ground: %s z%d%s", m.drape.Label, m.drape.Zoom, suffix)
+	}
+	return "ground: slate" + suffix
+}
+
 func (m *model) View() tea.View {
 	v := m.widget.View()
 	clip := func(s string) string { return ansi.Truncate(s, max(1, m.width), "") }
@@ -248,6 +474,9 @@ func (m *model) View() tea.View {
 	if credit == "" {
 		credit = "OGC 3D Tiles 1.1 viewer (WGS84 / ECEF → local ENU)"
 	}
+	if m.showGround && m.drape != nil && m.drape.Attribution != "" {
+		credit += " · " + m.drape.Attribution
+	}
 	line1 := fmt.Sprintf("%s · %s · tiles %d drawn / %d loaded (%d loading) · %d splats · SSE ≤ %.0f",
 		m.label, renderer, st.Selected, st.Resident, st.Loading, st.SplatsSelected, st.ScreenSpaceError)
 	if m.lastErr != nil {
@@ -255,9 +484,9 @@ func (m *model) View() tea.View {
 	} else if err := m.widget.Err(); err != nil {
 		line1 += " · " + err.Error()
 	}
-	line2 := fmt.Sprintf("focus %.5f, %.5f (%.1f m WGS84) · dist %.0f m · %.1f KiB resident",
-		focusGeo.Lat, focusGeo.Lon, focusGeo.Height, cam.Distance, float64(st.ResidentBytes)/1024)
-	line3 := "arrows orbit · WASD fly · E/F rise/lower · +/- zoom · [/] refine/coarsen SSE · t renderer · g glyphs · o projection · 0 reset · q quit"
+	line2 := fmt.Sprintf("focus %.5f, %.5f (%.1f m WGS84) · dist %.0f m · %.1f KiB resident · %s",
+		focusGeo.Lat, focusGeo.Lon, focusGeo.Height, cam.Distance, float64(st.ResidentBytes)/1024, m.groundStatus())
+	line3 := "arrows orbit · WASD fly · E/F rise/lower · +/- zoom · [/] SSE · m ground · S style · T terrain · t renderer · g glyphs · o proj · 0 reset · q quit"
 	v.Content += "\n" + clip(line1) + "\n" + clip(line2) + "\n" + clip(line3) + "\n" + clip(credit)
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeAllMotion
@@ -265,6 +494,7 @@ func (m *model) View() tea.View {
 }
 
 func (m *model) Close() error {
+	m.stopGroundLoads()
 	m.cancel()
 	m.tiles.Close()
 	return m.widget.Close()
@@ -296,7 +526,17 @@ func run() error {
 	if runtime.GOOS == "js" {
 		defaultMedium = "shm"
 	}
+	geoURLFlag := flag.String("geo-url", demorun.GeoURL(), "NTCloud geo service root (ending in /v1/geo)")
 	tilesetFlag := flag.String("tileset", "", "path or URL to a 3D Tiles 1.1 tileset.json or directory (empty uses bundled Stamford sample)")
+	tilesetIDFlag := flag.String("tileset-id", "", "NTCloud 3D Tileset identifier (<geo-url>/3dtiles/<id>/tileset.json)")
+	groundFlag := flag.String("ground", "", "drape ground imagery under the tileset: none, slate, osm, light, dark, topo, satellite, or usgs")
+	pmtilesFlag := flag.String("pmtiles", "", "drape ground tiles from a local PMTiles archive")
+	wmtsFlag := flag.String("wmts", "", "drape ground tiles from a WMTS GetCapabilities URL or RESTful {TileMatrix}/{TileRow}/{TileCol} template")
+	wmtsLayerFlag := flag.String("wmts-layer", "", "optional WMTS layer identifier when -wmts points to GetCapabilities")
+	ogcFlag := flag.String("ogc-tiles", "", "drape ground tiles from an OGC API - Tiles TileSet/TileSets JSON URL or template")
+	demFlag := flag.String("dem", "", "drape ground over 3D DEM terrain: none, bundled, terrarium, ntcloud, auto, a local .pmtiles file, or a tile/WMTS/OGC URL")
+	demEncodingFlag := flag.String("dem-encoding", "", "DEM pixel encoding: terrarium or mapbox (default auto/terrarium)")
+	terrainGridFlag := flag.Int("terrain-grid", 32, "terrain mesh subdivisions per side when -dem is set (1..256)")
 	sseFlag := flag.Float64("sse", 16, "maximum screen-space error in pixels before LOD refinement")
 	rendererFlag := flag.String("renderer", "gpu", "renderer: gpu, software, or wireframe")
 	mediumFlag := flag.String("medium", defaultMedium, "Kitty transport: direct or shm")
@@ -311,6 +551,12 @@ func run() error {
 		}
 		fmt.Fprintf(os.Stderr, "wrote Stamford 3D Tiles 1.1 sample to %s\n", *exportFlag)
 		return nil
+	}
+	if *tilesetFlag != "" && *tilesetIDFlag != "" {
+		return fmt.Errorf("choose at most one of -tileset or -tileset-id")
+	}
+	if *terrainGridFlag < 1 || *terrainGridFlag > 256 {
+		return fmt.Errorf("terrain-grid must be between 1 and 256")
 	}
 
 	var mode nt3d.RenderMode
@@ -331,6 +577,20 @@ func run() error {
 		return fmt.Errorf("medium must be direct or shm")
 	}
 
+	groundSrc, groundLabel, showGround, styleIdx, closeGround, err := tiles3d.OpenGroundSource(
+		*groundFlag, *pmtilesFlag, *wmtsFlag, *wmtsLayerFlag, *ogcFlag,
+	)
+	if err != nil {
+		return err
+	}
+	defer closeGround()
+
+	demSrc, demEnc, closeDEM, err := cityview.OpenDEMSource(*demFlag, *demEncodingFlag, *geoURLFlag)
+	if err != nil {
+		return err
+	}
+	defer closeDEM()
+
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
 
@@ -339,7 +599,19 @@ func run() error {
 	fetcher, rootURI := nt3dtiles3d.FS(tiles3d.SampleFS()), "tileset.json"
 	label := "Stamford 3D Tiles (bundled)"
 	opts := nt3dtiles3dscene.Options{Frame: tiles3d.SampleFrame(), MaxScreenSpaceError: *sseFlag}
-	if *tilesetFlag != "" {
+	switch {
+	case *tilesetIDFlag != "":
+		targetURL, err := tiles3d.NTCloudTilesetURL(*geoURLFlag, *tilesetIDFlag)
+		if err != nil {
+			return err
+		}
+		fetcher, rootURI, err = tiles3d.OpenTarget(targetURL, demorun.UserAgent, demorun.GeoTokenFor(targetURL))
+		if err != nil {
+			return err
+		}
+		opts.AtCenter = true
+		label = *tilesetIDFlag
+	case *tilesetFlag != "":
 		var err error
 		fetcher, rootURI, err = tiles3d.OpenTarget(*tilesetFlag, demorun.UserAgent, demorun.GeoTokenFor(*tilesetFlag))
 		if err != nil {
@@ -356,6 +628,36 @@ func run() error {
 	}
 	m := newModel(ctx, cancel, scene, tiles, label, mode, medium)
 	defer m.Close()
+
+	m.geoURL = *geoURLFlag
+	m.terrainGrid = *terrainGridFlag
+	m.showGround = showGround
+	m.styleIdx = styleIdx
+	m.demSource = demSrc
+	m.demEncoding = demEnc
+
+	if demSrc != nil && m.groundPlan.ValidGeo {
+		b := m.groundPlan.Bounds
+		const pad = 0.0005
+		dem, err := tile.LoadDEM(ctx, max(-85.0, b.South-pad), max(-180.0, b.West-pad), min(85.0, b.North+pad), min(180.0, b.East+pad), tile.DEMOptions{
+			Source:   demSrc,
+			Loader:   m.tileLoader,
+			Encoding: demEnc,
+		})
+		if err != nil {
+			return fmt.Errorf("terrain DEM: %w", err)
+		}
+		m.demGrid = dem
+		m.useTerrain = true
+	}
+	if groundSrc != nil && m.groundPlan.ValidGeo {
+		drape, err := tiles3d.RenderGround(ctx, m.groundPlan.Bounds, groundSrc, m.tileLoader, groundLabel)
+		if err != nil {
+			return fmt.Errorf("ground imagery: %w", err)
+		}
+		m.drape = drape
+	}
+	m.applyGroundScene()
 
 	if *distanceFlag > 0 {
 		c := m.widget.Camera()
@@ -401,6 +703,9 @@ func run() error {
 		More: []key.Binding{
 			demorun.Binding("+", "Zoom in"),
 			demorun.Binding("-", "Zoom out"),
+			demorun.Binding("S", "Style"),
+			demorun.Binding("m", "Ground"),
+			demorun.Binding("T", "Terrain"),
 			demorun.Binding("t", "Renderer"),
 			demorun.Binding("0", "Reset"),
 		},

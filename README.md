@@ -318,7 +318,7 @@ image while allowing the current frame to finish.
 | `mapview` | Minimal 2D map widget host: arrows/drag to pan, +/-/wheel to zoom, marker, glyph/Kitty toggle; `-pmtiles` serves a local archive, `-wmts` and `-ogc-tiles` serve OGC raster endpoints, `-geodata` shows a GeoJSON or GPX file, and `-snapshot out.png` renders headlessly |
 | `explorer` | Places browser: six base styles (`s`, including USGS WMTS imagery), seamarks overlay (`o`), routes with `F` to frame them, `G` to geocode a name, mouse drag and wheel, bundled offline Flatiron tiles, bundled Flatiron and Stamford 3D neighborhoods, and switchable 2D / 3D buildings |
 | `cityview3d` | Standalone development viewer for the internal city helpers |
-| `tiles3dview` | Standalone OGC 3D Tiles 1.1 viewer (`tileset.json`, implicit subtrees, `.glb`/`.gltf`/`.b3dm` meshes, and Gaussian splats) on `nt3d/widget` in WGS84 ENU meters, with a bundled multi-LOD Stamford sample |
+| `tiles3dview` | Standalone OGC 3D Tiles 1.1 viewer (`tileset.json`, `-tileset-id`, implicit subtrees, `.glb`/`.gltf`/`.b3dm` meshes, and Gaussian splats) on `nt3d/widget` in WGS84 ENU meters, with draped street/satellite/WMTS basemaps, 3D DEM terrain, and a bundled multi-LOD Stamford sample |
 | `mapview3d` | Flat textured-map rendering and performance fixture |
 
 The small 2D example keeps application concerns out of the embedding code:
@@ -461,16 +461,19 @@ attribution are recorded in [examples/cityview3d/DATA.md](examples/cityview3d/DA
 
 ## Experimental 3D Tiles viewer
 
-`tiles3dview` streams OGC 3D Tiles 1.1 tilesets (`tileset.json`, external and implicit subtrees, `.glb`, `.gltf`, legacy `.b3dm` `RTC_CENTER`, and `KHR_gaussian_splatting` / `.spz` splats) into an `nt3d/widget` scene through `nt3d/tiles3d`, `nt3d/tiles3d/scene`, and `nt3d/geo.ENU` float64 origins (`Scene.SetNodeOrigin` and `Camera.Origin`). Without `-tileset`, it starts offline with a bundled multi-LOD downtown Stamford, Connecticut tileset whose coarse root refines via `REPLACE` into four quadrant leaf tiles:
+`tiles3dview` streams OGC 3D Tiles 1.1 tilesets (`tileset.json`, external and implicit subtrees, `.glb`, `.gltf`, legacy `.b3dm` `RTC_CENTER`, and `KHR_gaussian_splatting` / `.spz` splats) into an `nt3d/widget` scene through `nt3d/tiles3d`, `nt3d/tiles3d/scene`, and `nt3d/geo.ENU` float64 origins (`Scene.SetNodeOrigin` and `Camera.Origin`). Without `-tileset` or `-tileset-id`, it starts offline with a bundled multi-LOD downtown Stamford, Connecticut tileset whose coarse root refines via `REPLACE` into four quadrant leaf tiles:
 
 ```sh
 task build-ex-tiles3dview
 ./bin/ntmaps-tiles3dview
+./bin/ntmaps-tiles3dview -ground satellite -dem terrarium -medium shm
+./bin/ntmaps-tiles3dview -wmts https://cteco.uconn.edu/ctraster/rest/services/images/Ortho_2023_tiled/ImageServer/WMTS/1.0.0/WMTSCapabilities.xml -dem bundled -medium shm
 ./bin/ntmaps-tiles3dview -tileset /path/or/https-url/tileset.json
+./bin/ntmaps-tiles3dview -tileset-id stamford -geo-url http://localhost:8080/v1/geo
 ./bin/ntmaps-tiles3dview -snapshot /tmp/stamford-3dtiles.png
 ```
 
-Arrows or mouse drag orbit, `WASD` and `E`/`F` fly in ENU meters, `+`/`-` zoom, `[` and `]` halve or double the screen-space error threshold (`-sse`, default 16) to inspect LOD refinement live, `t` cycles `WebGPU` / `Software` / `Wireframe`, `g` toggles glyph/Kitty output, and `-export-sample DIR` writes the bundled Stamford tileset tree to disk.
+Arrows or mouse drag orbit, `WASD` and `E`/`F` fly in ENU meters, `+`/`-` zoom, `[` and `]` halve or double the screen-space error threshold (`-sse`, default 16) to inspect LOD refinement live, `m` toggles the georeferenced ENU ground mesh (`-ground`, `-pmtiles`, `-wmts`, `-ogc-tiles`), `S` cycles basemap styles (`OSM`, `Light`, `Dark`, `Topo`, `Satellite`, `USGS WMTS`), `T` toggles 3D DEM terrain (`-dem`), `t` cycles `WebGPU` / `Software` / `Wireframe`, `g` toggles glyph/Kitty output, and `-export-sample DIR` writes the bundled Stamford tileset tree to disk.
 
 Live WMTS and OGC API - Tiles imagery can also be opened or snapshotted directly with `mapview`:
 

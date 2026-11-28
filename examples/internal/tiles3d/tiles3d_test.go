@@ -79,3 +79,37 @@ func TestOpenTarget(t *testing.T) {
 		}
 	}
 }
+
+func TestNTCloudTilesetURLAndGroundMesh(t *testing.T) {
+	u, err := NTCloudTilesetURL("https://geo.example/v1/geo/", "stamford-2026")
+	if err != nil || u != "https://geo.example/v1/geo/3dtiles/stamford-2026/tileset.json" {
+		t.Fatalf("NTCloudTilesetURL = %q, %v", u, err)
+	}
+	for _, bad := range []string{"", "..", "a/b", "a\\b", "id?x=1", "id#frag", "two words"} {
+		if _, err := NTCloudTilesetURL("", bad); err == nil {
+			t.Fatalf("accepted unsafe tileset id %q", bad)
+		}
+	}
+
+	ctx := context.Background()
+	scene := nt3d.NewScene()
+	ts, err := nt3dtiles3dscene.Open(ctx, scene, nt3dtiles3d.FS(SampleFS()), "tileset.json", nt3dtiles3dscene.Options{Frame: SampleFrame()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ts.Close()
+
+	box, ok := ts.Bounds()
+	plan := PlanGround(ts.Frame(), box, ok)
+	if !plan.ValidGeo || plan.Extent < 250 {
+		t.Fatalf("invalid GroundPlan: %+v", plan)
+	}
+	geom := BuildGroundGeometry(plan, nil, 16, nil)
+	id, err := scene.SetGeometry("ground", geom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := scene.SetNodeOrigin(id, plan.Origin()); err != nil {
+		t.Fatal(err)
+	}
+}

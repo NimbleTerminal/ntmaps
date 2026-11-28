@@ -7,18 +7,40 @@ package tiles3d
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	nt3dgeo "nimbleterminal.dev/nt3d/geo"
 	nt3dtiles3d "nimbleterminal.dev/nt3d/tiles3d"
+	"nimbleterminal.dev/ntmaps/city"
 )
 
 // SampleFrame is the east-north-up frame the bundled sample is drawn in:
 // SampleOrigin, as nt3d/geo writes it.
 func SampleFrame() nt3dgeo.ENU {
 	return nt3dgeo.ENU{Origin: nt3dgeo.Geodetic{Lat: SampleOrigin.Lat, Lon: SampleOrigin.Lon, Height: SampleOrigin.Height}}
+}
+
+// NTCloudTilesetURL resolves a named NTCloud 3D Tileset ID against a /v1/geo
+// service root (<baseURL>/3dtiles/<id>/tileset.json), rejecting path traversal
+// or URL metacharacters in id.
+func NTCloudTilesetURL(baseURL, id string) (string, error) {
+	id = strings.TrimSpace(id)
+	if id == "" || id == "." || id == ".." {
+		return "", fmt.Errorf("invalid tileset id %q", id)
+	}
+	for _, r := range id {
+		if r == '/' || r == '\\' || r == '?' || r == '#' || unicode.IsSpace(r) || !unicode.IsPrint(r) {
+			return "", fmt.Errorf("invalid tileset id %q", id)
+		}
+	}
+	if strings.TrimSpace(baseURL) == "" {
+		baseURL = city.NTCloudBaseURL
+	}
+	return strings.TrimRight(strings.TrimSpace(baseURL), "/") + "/3dtiles/" + url.PathEscape(id) + "/tileset.json", nil
 }
 
 // OpenTarget returns how to fetch the tileset target names, and the URI of

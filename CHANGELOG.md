@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Add georeferenced ENU ground basemap and curved-Earth 3D DEM terrain draping
+  underneath streamed OGC 3D Tilesets in `examples/tiles3dview` (`-ground`,
+  `-pmtiles`, `-wmts`, `-wmts-layer`, `-ogc-tiles`, `-dem`, `-dem-encoding`,
+  `-terrain-grid`, plus interactive `m` ground toggle, `S` basemap cycling, and
+  `T` terrain toggle) along with `-tileset-id` (`<geo-url>/3dtiles/<id>/tileset.json`)
+  for `ntcloud-geo`.
 - Support `roof:shape` (`pyramidal`, `gabled`, and `skillion`) in `city`:
   separate `Height.Eaves` from `Height.Top` using `roof:height` and
   `roof:levels`, parse numeric and compass `roof:direction` plus
