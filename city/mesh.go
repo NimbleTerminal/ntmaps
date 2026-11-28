@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"maps"
 	"math"
+	"slices"
 )
 
 type Vec3 struct{ X, Y, Z float64 }
@@ -20,6 +21,7 @@ type Volume struct {
 	ID, Name  string
 	Tags      map[string]string
 	Footprint []Vec3
+	Holes     [][]Vec3
 	Min, Max  Vec3
 	Height    Height
 	Mesh      Mesh
@@ -109,11 +111,20 @@ func BuildWithOptions(d Dataset, policy HeightPolicy, options BuildOptions) (Sce
 	s.Ground = [4]Vec3{{west, south, -.1}, {east, south, -.1}, {east, north, -.1}, {west, north, -.1}}
 	s.Min, s.Max = Vec3{west, south, -.1}, Vec3{east, north, 0}
 	rings := make([][]Vec3, len(d.Buildings))
+	holes := make([][][]Vec3, len(d.Buildings))
 	for i, b := range d.Buildings {
 		ring, err := footprint(b.Footprint, s.Projection)
 		if err != nil {
 			s.Issues = append(s.Issues, Issue{b.ID, err.Error()})
 			continue
+		}
+		if len(b.Holes) > 0 {
+			hs, err := validateHoles(ring, b.Holes, s.Projection)
+			if err != nil {
+				s.Issues = append(s.Issues, Issue{b.ID, err.Error()})
+				continue
+			}
+			holes[i] = hs
 		}
 		rings[i] = ring
 	}
@@ -123,6 +134,7 @@ func BuildWithOptions(d Dataset, policy HeightPolicy, options BuildOptions) (Sce
 		if ring == nil {
 			continue
 		}
+		bHoles := holes[i]
 		if !b.Part {
 			hasParts := false
 			for j, part := range d.Buildings {
@@ -131,7 +143,7 @@ func BuildWithOptions(d Dataset, policy HeightPolicy, options BuildOptions) (Sce
 				}
 				inside := true
 				for _, p := range rings[j] {
-					if !contains(ring, p) {
+					if !containsWithHoles(ring, bHoles, p) {
 						inside = false
 						break
 					}
@@ -146,7 +158,16 @@ func BuildWithOptions(d Dataset, policy HeightPolicy, options BuildOptions) (Sce
 				continue
 			}
 		}
-		indices, err := triangulate(ring)
+		roofPoly := ring
+		if len(bHoles) > 0 {
+			var err error
+			roofPoly, err = bridgeHoles(ring, bHoles)
+			if err != nil {
+				s.Issues = append(s.Issues, Issue{b.ID, err.Error()})
+				continue
+			}
+		}
+		indices, err := triangulate(roofPoly)
 		if err != nil {
 			s.Issues = append(s.Issues, Issue{b.ID, err.Error()})
 			continue
@@ -167,12 +188,16 @@ func BuildWithOptions(d Dataset, policy HeightPolicy, options BuildOptions) (Sce
 		default:
 			s.Stats.Default++
 		}
-		count := 2*len(indices)/3 + 2*len(ring)
+		wallEdges := len(ring)
+		for _, hole := range bHoles {
+			wallEdges += len(hole)
+		}
+		count := 2*len(indices)/3 + 2*wallEdges
 		if count > options.MaxTriangles-triangles {
 			return Scene{}, fmt.Errorf("city: scene exceeds %d triangles", options.MaxTriangles)
 		}
 		triangles += count
-		mesh := extrude(ring, indices, h, c)
+		mesh := extrudeRings(roofPoly, indices, ring, bHoles, h, c)
 		for _, v := range mesh.Vertices {
 			p := v.Position
 			s.Min = Vec3{min(s.Min.X, p.X), min(s.Min.Y, p.Y), min(s.Min.Z, p.Z)}
@@ -185,7 +210,22 @@ func BuildWithOptions(d Dataset, policy HeightPolicy, options BuildOptions) (Sce
 			hi.X = max(hi.X, p.X)
 			hi.Y = max(hi.Y, p.Y)
 		}
-		s.Buildings = append(s.Buildings, Volume{ID: b.ID, Name: b.Tags["name"], Tags: maps.Clone(b.Tags), Footprint: ring, Min: lo, Max: hi, Height: h, Mesh: mesh})
+		s.Buildings = append(s.Buildings, Volume{ID: b.ID, Name: b.Tags["name"], Tags: maps.Clone(b.Tags), Footprint: ring, Holes: bHoles, Min: lo, Max: hi, Height: h, Mesh: mesh})
+	}
+	// Expand the ground plane whenever complete building footprints straddle
+	// the neighborhood boundary so border buildings sit on ground rather than void.
+	if len(s.Buildings) > 0 && (s.Min.X < west || s.Max.X > east || s.Min.Y < south || s.Max.Y > north) {
+		const apron = 14.0
+		s.Min.X = min(west, s.Min.X-apron)
+		s.Min.Y = min(south, s.Min.Y-apron)
+		s.Max.X = max(east, s.Max.X+apron)
+		s.Max.Y = max(north, s.Max.Y+apron)
+		s.Ground = [4]Vec3{
+			{s.Min.X, s.Min.Y, -.1},
+			{s.Max.X, s.Min.Y, -.1},
+			{s.Max.X, s.Max.Y, -.1},
+			{s.Min.X, s.Max.Y, -.1},
+		}
 	}
 	for _, road := range d.Roads {
 		if len(road.Points) > 512 {
@@ -295,6 +335,209 @@ func footprint(points []Coordinate, p Projection) ([]Vec3, error) {
 	}
 	return r, nil
 }
+func sameXY(a, b Vec3) bool {
+	return math.Abs(a.X-b.X) <= 1e-8 && math.Abs(a.Y-b.Y) <= 1e-8
+}
+
+func onRingBoundary(r []Vec3, p Vec3) bool {
+	for i, a := range r {
+		if onSegment(a, r[(i+1)%len(r)], p) {
+			return true
+		}
+	}
+	return false
+}
+
+func strictlyContains(r []Vec3, p Vec3) bool {
+	return contains(r, p) && !onRingBoundary(r, p)
+}
+
+func containsWithHoles(outer []Vec3, holes [][]Vec3, p Vec3) bool {
+	if !contains(outer, p) {
+		return false
+	}
+	for _, h := range holes {
+		if strictlyContains(h, p) {
+			return false
+		}
+	}
+	return true
+}
+
+func ringsIntersect(a, b []Vec3) bool {
+	for i, p0 := range a {
+		p1 := a[(i+1)%len(a)]
+		for j, q0 := range b {
+			q1 := b[(j+1)%len(b)]
+			if intersects(p0, p1, q0, q1) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func validateHoles(outer []Vec3, rawHoles [][]Coordinate, p Projection) ([][]Vec3, error) {
+	if len(rawHoles) > 32 {
+		return nil, fmt.Errorf("too many courtyard holes")
+	}
+	out := make([][]Vec3, 0, len(rawHoles))
+	for _, hc := range rawHoles {
+		h, err := footprint(hc, p)
+		if err != nil {
+			return nil, err
+		}
+		// Reverse CCW -> CW so hole interiors lie on the right and wall normals face inward.
+		slices.Reverse(h)
+		for _, v := range h {
+			if !strictlyContains(outer, v) {
+				return nil, fmt.Errorf("hole outside outer footprint")
+			}
+		}
+		if ringsIntersect(outer, h) {
+			return nil, fmt.Errorf("hole intersects outer footprint")
+		}
+		for _, prev := range out {
+			if ringsIntersect(prev, h) || contains(prev, h[0]) || contains(h, prev[0]) {
+				return nil, fmt.Errorf("overlapping courtyard holes")
+			}
+		}
+		out = append(out, h)
+	}
+	return out, nil
+}
+
+func inCone(prev, cur, next, p Vec3) bool {
+	if cross(prev, cur, next) >= -1e-8 {
+		return cross(prev, cur, p) > 1e-8 && cross(cur, next, p) > 1e-8
+	}
+	return cross(prev, cur, p) > 1e-8 || cross(cur, next, p) > 1e-8
+}
+
+// bridgeHoles splices CW holes into CCW outer using Eberly's rightmost-vertex
+// horizontal visibility bridges, yielding a single simple polygon for roof/floor ear clipping.
+func bridgeHoles(outer []Vec3, holes [][]Vec3) ([]Vec3, error) {
+	ordered := slices.Clone(holes)
+	maxHoleX := func(h []Vec3) float64 {
+		mx := h[0].X
+		for _, v := range h[1:] {
+			mx = max(mx, v.X)
+		}
+		return mx
+	}
+	slices.SortFunc(ordered, func(a, b []Vec3) int {
+		xa, xb := maxHoleX(a), maxHoleX(b)
+		if xa > xb {
+			return -1
+		}
+		if xa < xb {
+			return 1
+		}
+		return 0
+	})
+
+	poly := slices.Clone(outer)
+	for _, hole := range ordered {
+		if len(poly)+len(hole)+2 > 512 {
+			return nil, fmt.Errorf("bridged footprint exceeds vertex budget")
+		}
+		hIdx := 0
+		for i := 1; i < len(hole); i++ {
+			if hole[i].X > hole[hIdx].X || (hole[i].X == hole[hIdx].X && hole[i].Y < hole[hIdx].Y) {
+				hIdx = i
+			}
+		}
+		m := hole[hIdx]
+
+		bestX := math.Inf(1)
+		edgeVertex := -1
+		for i := range poly {
+			a, b := poly[i], poly[(i+1)%len(poly)]
+			// Interior of poly is on the left of a -> b, so the first boundary hit
+			// along +X from interior point m is an upward edge (a.Y <= m.Y < b.Y).
+			if !(a.Y <= m.Y && b.Y > m.Y) {
+				continue
+			}
+			ix := a.X + (m.Y-a.Y)*(b.X-a.X)/(b.Y-a.Y)
+			if ix > m.X && ix < bestX {
+				bestX = ix
+				if math.Abs(m.Y-a.Y) <= 1e-8 {
+					edgeVertex = i
+				} else if a.X >= b.X {
+					edgeVertex = i
+				} else {
+					edgeVertex = (i + 1) % len(poly)
+				}
+			}
+		}
+		if edgeVertex < 0 {
+			return nil, fmt.Errorf("no visibility bridge for hole")
+		}
+
+		intersect := Vec3{X: bestX, Y: m.Y}
+		pEdge := poly[edgeVertex]
+		targetPos := pEdge
+		if math.Abs(pEdge.Y-m.Y) > 1e-8 {
+			bestAngle := math.Inf(1)
+			bestDist := math.Inf(1)
+			for k := range poly {
+				vk := poly[k]
+				if sameXY(vk, m) || sameXY(vk, pEdge) {
+					continue
+				}
+				prev := poly[(k+len(poly)-1)%len(poly)]
+				nxt := poly[(k+1)%len(poly)]
+				if cross(prev, vk, nxt) >= 1e-8 {
+					continue // convex vertex cannot block visibility
+				}
+				if !pointInTriXY(vk, m, intersect, pEdge) {
+					continue
+				}
+				ang := math.Abs(math.Atan2(vk.Y-m.Y, vk.X-m.X))
+				dist := (vk.X-m.X)*(vk.X-m.X) + (vk.Y-m.Y)*(vk.Y-m.Y)
+				if ang < bestAngle-1e-12 || (math.Abs(ang-bestAngle) <= 1e-12 && dist < bestDist) {
+					bestAngle, bestDist, targetPos = ang, dist, vk
+				}
+			}
+		}
+
+		bridgeIdx := -1
+		for k := range poly {
+			if !sameXY(poly[k], targetPos) {
+				continue
+			}
+			prev := poly[(k+len(poly)-1)%len(poly)]
+			nxt := poly[(k+1)%len(poly)]
+			if bridgeIdx < 0 || inCone(prev, poly[k], nxt, m) {
+				bridgeIdx = k
+				if inCone(prev, poly[k], nxt, m) {
+					break
+				}
+			}
+		}
+		if bridgeIdx < 0 {
+			return nil, fmt.Errorf("bridge vertex lost")
+		}
+
+		merged := make([]Vec3, 0, len(poly)+len(hole)+2)
+		merged = append(merged, poly[:bridgeIdx+1]...)
+		for k := range hole {
+			merged = append(merged, hole[(hIdx+k)%len(hole)])
+		}
+		merged = append(merged, hole[hIdx], poly[bridgeIdx])
+		merged = append(merged, poly[bridgeIdx+1:]...)
+		poly = merged
+	}
+	return poly, nil
+}
+
+func pointInTriXY(p, a, b, c Vec3) bool {
+	if cross(a, b, c) < 0 {
+		b, c = c, b
+	}
+	return cross(a, b, p) >= -1e-8 && cross(b, c, p) >= -1e-8 && cross(c, a, p) >= -1e-8
+}
+
 func triangulate(r []Vec3) ([]uint32, error) {
 	remaining := make([]int, len(r))
 	for i := range remaining {
@@ -304,13 +547,20 @@ func triangulate(r []Vec3) ([]uint32, error) {
 	for len(remaining) > 3 {
 		found := false
 		for i, b := range remaining {
-			a, c := remaining[(i+len(remaining)-1)%len(remaining)], remaining[(i+1)%len(remaining)]
+			prevIdx := (i + len(remaining) - 1) % len(remaining)
+			nextIdx := (i + 1) % len(remaining)
+			a, c := remaining[prevIdx], remaining[nextIdx]
 			if cross(r[a], r[b], r[c]) <= 1e-8 {
+				continue
+			}
+			aPrev := remaining[(prevIdx+len(remaining)-1)%len(remaining)]
+			cNext := remaining[(nextIdx+1)%len(remaining)]
+			if !inCone(r[aPrev], r[a], r[b], r[c]) || !inCone(r[b], r[c], r[cNext], r[a]) {
 				continue
 			}
 			blocked := false
 			for _, j := range remaining {
-				if j == a || j == b || j == c {
+				if j == a || j == b || j == c || sameXY(r[j], r[a]) || sameXY(r[j], r[b]) || sameXY(r[j], r[c]) {
 					continue
 				}
 				if cross(r[a], r[b], r[j]) >= -1e-8 && cross(r[b], r[c], r[j]) >= -1e-8 && cross(r[c], r[a], r[j]) >= -1e-8 {
@@ -330,35 +580,55 @@ func triangulate(r []Vec3) ([]uint32, error) {
 			return nil, fmt.Errorf("cannot triangulate footprint")
 		}
 	}
-	return append(out, uint32(remaining[0]), uint32(remaining[1]), uint32(remaining[2])), nil
+	if cross(r[remaining[0]], r[remaining[1]], r[remaining[2]]) > 1e-8 {
+		out = append(out, uint32(remaining[0]), uint32(remaining[1]), uint32(remaining[2]))
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("degenerate triangulation")
+	}
+	return out, nil
 }
+
 func extrude(r []Vec3, roof []uint32, h Height, c color.RGBA) Mesh {
+	return extrudeRings(r, roof, r, nil, h, c)
+}
+
+func extrudeRings(roofPoly []Vec3, roof []uint32, outer []Vec3, holes [][]Vec3, h Height, c color.RGBA) Mesh {
 	m := Mesh{}
 	for _, z := range []float64{h.Top, h.Base} {
 		normal := Vec3{Z: 1}
 		if z == h.Base {
 			normal.Z = -1
 		}
-		for _, p := range r {
+		for _, p := range roofPoly {
 			p.Z = z
 			m.Vertices = append(m.Vertices, Vertex{p, normal, c})
 		}
 	}
 	m.Indices = append(m.Indices, roof...)
-	n := uint32(len(r))
+	n := uint32(len(roofPoly))
 	for i := 0; i < len(roof); i += 3 {
 		m.Indices = append(m.Indices, roof[i+2]+n, roof[i+1]+n, roof[i]+n)
 	}
-	for i, a := range r {
-		b := r[(i+1)%len(r)]
-		dx, dy := b.X-a.X, b.Y-a.Y
-		l := math.Hypot(dx, dy)
-		normal := Vec3{dy / l, -dx / l, 0}
-		o := uint32(len(m.Vertices))
-		for _, p := range []Vec3{{a.X, a.Y, h.Base}, {b.X, b.Y, h.Base}, {b.X, b.Y, h.Top}, {a.X, a.Y, h.Top}} {
-			m.Vertices = append(m.Vertices, Vertex{p, normal, c})
+	addWallRing := func(ring []Vec3) {
+		for i, a := range ring {
+			b := ring[(i+1)%len(ring)]
+			dx, dy := b.X-a.X, b.Y-a.Y
+			l := math.Hypot(dx, dy)
+			if l <= 1e-9 {
+				continue
+			}
+			normal := Vec3{dy / l, -dx / l, 0}
+			o := uint32(len(m.Vertices))
+			for _, p := range []Vec3{{a.X, a.Y, h.Base}, {b.X, b.Y, h.Base}, {b.X, b.Y, h.Top}, {a.X, a.Y, h.Top}} {
+				m.Vertices = append(m.Vertices, Vertex{p, normal, c})
+			}
+			m.Indices = append(m.Indices, o, o+1, o+2, o, o+2, o+3)
 		}
-		m.Indices = append(m.Indices, o, o+1, o+2, o, o+2, o+3)
+	}
+	addWallRing(outer)
+	for _, hole := range holes {
+		addWallRing(hole)
 	}
 	return m
 }

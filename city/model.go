@@ -3,6 +3,7 @@
 package city
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"strconv"
@@ -25,6 +26,33 @@ type Bounds struct {
 	West  float64 `json:"west"`
 	North float64 `json:"north"`
 	East  float64 `json:"east"`
+}
+
+// UnmarshalJSON accepts both city.Bounds keys (south, west, north, east) and
+// OpenStreetMap Map API v0.6 bounds keys (minlat, minlon, maxlat, maxlon).
+func (b *Bounds) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		South  *float64 `json:"south"`
+		West   *float64 `json:"west"`
+		North  *float64 `json:"north"`
+		East   *float64 `json:"east"`
+		MinLat *float64 `json:"minlat"`
+		MinLon *float64 `json:"minlon"`
+		MaxLat *float64 `json:"maxlat"`
+		MaxLon *float64 `json:"maxlon"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	switch {
+	case raw.South != nil && raw.West != nil && raw.North != nil && raw.East != nil:
+		b.South, b.West, b.North, b.East = *raw.South, *raw.West, *raw.North, *raw.East
+	case raw.MinLat != nil && raw.MinLon != nil && raw.MaxLat != nil && raw.MaxLon != nil:
+		b.South, b.West, b.North, b.East = *raw.MinLat, *raw.MinLon, *raw.MaxLat, *raw.MaxLon
+	default:
+		*b = Bounds{}
+	}
+	return nil
 }
 
 func (b Bounds) Validate() error {
@@ -131,6 +159,7 @@ func (p HeightPolicy) Resolve(tags map[string]string) Height {
 type Building struct {
 	ID        string
 	Footprint []Coordinate
+	Holes     [][]Coordinate `json:"holes,omitempty"`
 	Tags      map[string]string
 	Part      bool
 }

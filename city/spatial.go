@@ -26,17 +26,28 @@ func (s Scene) InsideBuilding(p Vec3, margin float64) bool {
 		if p.X < b.Min.X-margin || p.X > b.Max.X+margin || p.Y < b.Min.Y-margin || p.Y > b.Max.Y+margin {
 			continue
 		}
-		if PolygonContains(b.Footprint, p) {
+		if containsWithHoles(b.Footprint, b.Holes, p) {
 			return true
 		}
-		for i, a := range b.Footprint {
-			c := b.Footprint[(i+1)%len(b.Footprint)]
-			dx, dy := c.X-a.X, c.Y-a.Y
-			t := 0.0
-			if l := dx*dx + dy*dy; l > 0 {
-				t = max(0, min(1, ((p.X-a.X)*dx+(p.Y-a.Y)*dy)/l))
+		nearWall := func(ring []Vec3) bool {
+			for i, a := range ring {
+				c := ring[(i+1)%len(ring)]
+				dx, dy := c.X-a.X, c.Y-a.Y
+				t := 0.0
+				if l := dx*dx + dy*dy; l > 0 {
+					t = max(0, min(1, ((p.X-a.X)*dx+(p.Y-a.Y)*dy)/l))
+				}
+				if math.Hypot(p.X-a.X-t*dx, p.Y-a.Y-t*dy) <= margin {
+					return true
+				}
 			}
-			if math.Hypot(p.X-a.X-t*dx, p.Y-a.Y-t*dy) <= margin {
+			return false
+		}
+		if nearWall(b.Footprint) {
+			return true
+		}
+		for _, hole := range b.Holes {
+			if nearWall(hole) {
 				return true
 			}
 		}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"runtime"
@@ -81,32 +82,25 @@ func decode(r io.Reader, override *Bounds) (Dataset, error) {
 		return d, err
 	}
 	nodes := make(map[int64]Coordinate)
-	excluded := make(map[int64]bool)
 	for _, e := range doc.Elements {
 		if e.Type == "node" {
 			nodes[e.ID] = Coordinate{e.Lat, e.Lon}
 		}
-		if e.Type == "relation" && (buildingTag(e.Tags["building"]) || buildingTag(e.Tags["building:part"])) {
-			d.SkippedRelations++
-			for _, m := range e.Members {
-				if m.Type == "way" {
-					excluded[m.Ref] = true
-				}
-			}
-		}
 	}
+
+	type decodedWay struct {
+		points []Coordinate
+		nodes  []int64
+		tags   map[string]string
+		valid  bool
+	}
+	ways := make(map[int64]decodedWay)
 	for _, e := range doc.Elements {
 		if e.Type != "way" {
 			continue
 		}
-		part := buildingTag(e.Tags["building:part"])
-		building := buildingTag(e.Tags["building"]) || part
-		road := e.Tags["highway"] != ""
-		if !building && !road {
-			continue
-		}
 		points := e.Geometry
-		if len(points) == 0 {
+		if len(points) == 0 && len(e.Nodes) > 0 {
 			points = make([]Coordinate, 0, len(e.Nodes))
 			for _, id := range e.Nodes {
 				p, ok := nodes[id]
@@ -121,18 +115,156 @@ func decode(r io.Reader, override *Bounds) (Dataset, error) {
 		for _, p := range points {
 			if !p.Valid() {
 				valid = false
+				break
 			}
 		}
+		ways[e.ID] = decodedWay{points: points, nodes: e.Nodes, tags: e.Tags, valid: valid}
+	}
+
+	excluded := make(map[int64]bool)
+	for _, e := range doc.Elements {
+		if e.Type != "relation" || (!buildingTag(e.Tags["building"]) && !buildingTag(e.Tags["building:part"])) {
+			continue
+		}
+		if e.Tags["type"] == "building" {
+			// A type=building relation groups an outline with 3D building:part ways;
+			// let member building:part ways decode directly, excluding only outline
+			// ways when parts are present.
+			hasPart := false
+			for _, m := range e.Members {
+				if m.Type == "way" && m.Role == "part" {
+					hasPart = true
+					break
+				}
+			}
+			if hasPart {
+				for _, m := range e.Members {
+					if m.Type == "way" && m.Role == "outline" {
+						excluded[m.Ref] = true
+					}
+				}
+			}
+			continue
+		}
+
+		var outerSegs, innerSegs []waySegment
+		complete := true
+		for _, m := range e.Members {
+			if m.Type != "way" {
+				continue
+			}
+			role := m.Role
+			if role != "" && role != "outer" && role != "inner" {
+				continue
+			}
+			w, ok := ways[m.Ref]
+			if !ok || !w.valid {
+				complete = false
+				continue
+			}
+			seg := waySegment{ref: m.Ref, points: w.points, nodes: w.nodes, tags: w.tags}
+			if role == "inner" {
+				innerSegs = append(innerSegs, seg)
+			} else {
+				outerSegs = append(outerSegs, seg)
+			}
+		}
+		markRelationWays := func() {
+			for _, seg := range outerSegs {
+				excluded[seg.ref] = true
+			}
+			for _, seg := range innerSegs {
+				if !buildingTag(seg.tags["building"]) && !buildingTag(seg.tags["building:part"]) {
+					excluded[seg.ref] = true
+				}
+			}
+		}
+		if !complete || len(outerSegs) == 0 {
+			d.SkippedRelations++
+			markRelationWays()
+			continue
+		}
+		outers, okOuter := stitchRings(outerSegs)
+		inners, okInner := stitchRings(innerSegs)
+		if !okOuter || !okInner || len(outers) == 0 || len(inners) > 32 {
+			d.SkippedRelations++
+			markRelationWays()
+			continue
+		}
+		holesPerOuter := make([][][]Coordinate, len(outers))
+		innersAssigned := true
+		for _, inner := range inners {
+			best := -1
+			bestArea := math.Inf(1)
+			for idx, outer := range outers {
+				if ringContainsCoord(outer, inner[0]) {
+					if a := math.Abs(coordRingArea(outer)); a < bestArea {
+						best, bestArea = idx, a
+					}
+				}
+			}
+			if best < 0 {
+				innersAssigned = false
+				break
+			}
+			holesPerOuter[best] = append(holesPerOuter[best], inner)
+		}
+		if !innersAssigned {
+			d.SkippedRelations++
+			markRelationWays()
+			continue
+		}
+		markRelationWays()
+		part := buildingTag(e.Tags["building:part"])
+		for idx, outer := range outers {
+			totalPts := len(outer)
+			for _, h := range holesPerOuter[idx] {
+				totalPts += len(h)
+			}
+			if totalPts > 512 {
+				d.SkippedRelations++
+				continue
+			}
+			id := "relation/" + strconv.FormatInt(e.ID, 10)
+			if len(outers) > 1 {
+				id += "/" + strconv.Itoa(idx)
+			}
+			d.Buildings = append(d.Buildings, Building{
+				ID:        id,
+				Footprint: outer,
+				Holes:     holesPerOuter[idx],
+				Tags:      e.Tags,
+				Part:      part,
+			})
+		}
+	}
+
+	for _, e := range doc.Elements {
+		if e.Type != "way" {
+			continue
+		}
+		part := buildingTag(e.Tags["building:part"])
+		building := buildingTag(e.Tags["building"]) || part
+		road := e.Tags["highway"] != ""
+		if !building && !road {
+			continue
+		}
+		w := ways[e.ID]
+		points := w.points
+		valid := w.valid
 		if building {
+			if excluded[e.ID] {
+				continue
+			}
 			// Require topological closure when node references are supplied.
 			closed := len(points) > 3 && points[0] == points[len(points)-1]
 			if len(e.Nodes) > 0 {
 				closed = closed && e.Nodes[0] == e.Nodes[len(e.Nodes)-1]
 			}
-			if !valid || !closed || excluded[e.ID] {
+			if !valid || !closed {
 				d.SkippedWays++
 			} else {
-				d.Buildings = append(d.Buildings, Building{"way/" + strconv.FormatInt(e.ID, 10), points, e.Tags, part})
+				d.Buildings = append(d.Buildings, Building{ID: "way/" + strconv.FormatInt(e.ID, 10), Footprint: points, Tags: e.Tags, Part: part})
 			}
 		}
 		if road && !valid && !building {
@@ -159,6 +291,116 @@ func decode(r io.Reader, override *Bounds) (Dataset, error) {
 	return d, nil
 }
 func buildingTag(s string) bool { return s != "" && s != "no" }
+
+type waySegment struct {
+	ref    int64
+	points []Coordinate
+	nodes  []int64
+	tags   map[string]string
+}
+
+func sameEndpoint(aPt Coordinate, aNode int64, bPt Coordinate, bNode int64) bool {
+	if aNode != 0 && bNode != 0 {
+		return aNode == bNode
+	}
+	return aPt == bPt
+}
+
+func stitchRings(segs []waySegment) ([][]Coordinate, bool) {
+	if len(segs) == 0 {
+		return nil, true
+	}
+	if len(segs) > 128 {
+		return nil, false
+	}
+	used := make([]bool, len(segs))
+	var rings [][]Coordinate
+	for i := range segs {
+		if used[i] {
+			continue
+		}
+		used[i] = true
+		pts := slices.Clone(segs[i].points)
+		var firstNode, lastNode int64
+		if len(segs[i].nodes) == len(pts) && len(pts) > 0 {
+			firstNode = segs[i].nodes[0]
+			lastNode = segs[i].nodes[len(pts)-1]
+		}
+		for !sameEndpoint(pts[0], firstNode, pts[len(pts)-1], lastNode) {
+			matched := false
+			for j := range segs {
+				if used[j] || len(segs[j].points) < 2 {
+					continue
+				}
+				var jFirst, jLast int64
+				if len(segs[j].nodes) == len(segs[j].points) {
+					jFirst = segs[j].nodes[0]
+					jLast = segs[j].nodes[len(segs[j].nodes)-1]
+				}
+				switch {
+				case sameEndpoint(pts[len(pts)-1], lastNode, segs[j].points[0], jFirst):
+					pts = append(pts, segs[j].points[1:]...)
+					lastNode = jLast
+					used[j], matched = true, true
+				case sameEndpoint(pts[len(pts)-1], lastNode, segs[j].points[len(segs[j].points)-1], jLast):
+					for k := len(segs[j].points) - 2; k >= 0; k-- {
+						pts = append(pts, segs[j].points[k])
+					}
+					lastNode = jFirst
+					used[j], matched = true, true
+				case sameEndpoint(pts[0], firstNode, segs[j].points[len(segs[j].points)-1], jLast):
+					prefix := slices.Clone(segs[j].points[:len(segs[j].points)-1])
+					pts = append(prefix, pts...)
+					firstNode = jFirst
+					used[j], matched = true, true
+				case sameEndpoint(pts[0], firstNode, segs[j].points[0], jFirst):
+					prefix := make([]Coordinate, 0, len(segs[j].points)-1+len(pts))
+					for k := len(segs[j].points) - 1; k >= 1; k-- {
+						prefix = append(prefix, segs[j].points[k])
+					}
+					pts = append(prefix, pts...)
+					firstNode = jLast
+					used[j], matched = true, true
+				}
+				if matched {
+					break
+				}
+			}
+			if !matched || len(pts) > 512 {
+				return nil, false
+			}
+		}
+		if pts[0] != pts[len(pts)-1] {
+			pts[len(pts)-1] = pts[0]
+		}
+		if len(pts) < 4 || len(pts) > 512 {
+			return nil, false
+		}
+		rings = append(rings, pts)
+	}
+	return rings, true
+}
+
+func coordRingArea(ring []Coordinate) float64 {
+	area := 0.0
+	for i := 0; i+1 < len(ring); i++ {
+		a, b := ring[i], ring[i+1]
+		area += a.Lon*b.Lat - a.Lat*b.Lon
+	}
+	return area * 0.5
+}
+
+func ringContainsCoord(ring []Coordinate, p Coordinate) bool {
+	in := false
+	for i := 0; i+1 < len(ring); i++ {
+		a, b := ring[i], ring[i+1]
+		if (a.Lat > p.Lat) != (b.Lat > p.Lat) &&
+			p.Lon < (b.Lon-a.Lon)*(p.Lat-a.Lat)/(b.Lat-a.Lat)+a.Lon {
+			in = !in
+		}
+	}
+	return in
+}
 
 // Client is an explicit, bounded one-shot neighborhood download. The viewer
 // uses bundled/file data by default; there are no automatic requests on movement.

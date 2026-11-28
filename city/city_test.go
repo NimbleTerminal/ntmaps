@@ -54,6 +54,93 @@ func TestProjectionPreservesLocalMeterScale(t *testing.T) {
 		t.Fatal("polar origin accepted")
 	}
 }
+
+func TestDecodeAcceptsOSMMapAPIMinMaxBounds(t *testing.T) {
+	const osm06 = `{
+		"version":"0.6",
+		"bounds":{"minlat":41.0445,"minlon":-73.5444,"maxlat":41.0485,"maxlon":-73.5392},
+		"elements":[
+			{"type":"node","id":1,"lat":41.0460,"lon":-73.5420},
+			{"type":"node","id":2,"lat":41.0460,"lon":-73.5418},
+			{"type":"node","id":3,"lat":41.0462,"lon":-73.5418},
+			{"type":"node","id":4,"lat":41.0462,"lon":-73.5420},
+			{"type":"way","id":10,"nodes":[1,2,3,4,1],"tags":{"building":"yes","height":"18"}}
+		]
+	}`
+	d, err := Decode(strings.NewReader(osm06))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Bounds{South: 41.0445, West: -73.5444, North: 41.0485, East: -73.5392}
+	if d.Bounds != want || len(d.Buildings) != 1 {
+		t.Fatalf("got bounds=%+v buildings=%d, want %+v", d.Bounds, len(d.Buildings), want)
+	}
+}
+
+func TestMultipolygonCourtyardExtrusionAndSpatialClearance(t *testing.T) {
+	// Outer 40x40m square stitched from two open ways, with a 20x20m inner courtyard hole.
+	b, _ := Around(Coordinate{Lat: 41.0465, Lon: -73.5418}, 200)
+	p := Projection{Origin: b.Center()}
+	pt := func(x, y float64) string {
+		c := p.Unproject(x, y)
+		return fmt.Sprintf(`"lat":%.7f,"lon":%.7f`, c.Lat, c.Lon)
+	}
+	raw := fmt.Sprintf(`{"bounds":{"south":%.7f,"west":%.7f,"north":%.7f,"east":%.7f},"elements":[
+		{"type":"node","id":1,%s},{"type":"node","id":2,%s},{"type":"node","id":3,%s},{"type":"node","id":4,%s},
+		{"type":"node","id":5,%s},{"type":"node","id":6,%s},{"type":"node","id":7,%s},{"type":"node","id":8,%s},
+		{"type":"way","id":10,"nodes":[1,2,3]},
+		{"type":"way","id":11,"nodes":[3,4,1]},
+		{"type":"way","id":12,"nodes":[5,6,7,8,5]},
+		{"type":"relation","id":100,"tags":{"type":"multipolygon","building":"apartments","height":"24"},"members":[
+			{"type":"way","ref":10,"role":"outer"},
+			{"type":"way","ref":11,"role":"outer"},
+			{"type":"way","ref":12,"role":"inner"}
+		]}
+	]}`,
+		b.South, b.West, b.North, b.East,
+		pt(-20, -20), pt(20, -20), pt(20, 20), pt(-20, 20),
+		pt(-10, -10), pt(10, -10), pt(10, 10), pt(-10, 10),
+	)
+	d, err := Decode(strings.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.SkippedRelations != 0 || len(d.Buildings) != 1 || len(d.Buildings[0].Holes) != 1 {
+		t.Fatalf("expected 1 courtyard relation building, got %+v", d)
+	}
+	s, err := Build(d, DefaultHeightPolicy())
+	if err != nil || len(s.Buildings) != 1 || len(s.Issues) != 0 {
+		t.Fatalf("build courtyard failed: buildings=%d issues=%v err=%v", len(s.Buildings), s.Issues, err)
+	}
+	// Roof area must equal 40*40 - 20*20 = 1200 m^2, with every triangle winding along its normal.
+	m := s.Buildings[0].Mesh
+	roofArea := 0.0
+	for i := 0; i+2 < len(m.Indices); i += 3 {
+		va, vb, vc := m.Vertices[m.Indices[i]], m.Vertices[m.Indices[i+1]], m.Vertices[m.Indices[i+2]]
+		ux, uy, uz := vb.Position.X-va.Position.X, vb.Position.Y-va.Position.Y, vb.Position.Z-va.Position.Z
+		wx, wy, wz := vc.Position.X-va.Position.X, vc.Position.Y-va.Position.Y, vc.Position.Z-va.Position.Z
+		nx, ny, nz := uy*wz-uz*wy, uz*wx-ux*wz, ux*wy-uy*wx
+		if nx*va.Normal.X+ny*va.Normal.Y+nz*va.Normal.Z <= 0 {
+			t.Fatalf("triangle %d winds against normal %+v", i/3, va.Normal)
+		}
+		if va.Normal.Z > 0.9 {
+			roofArea += 0.5 * nz
+		}
+	}
+	if math.Abs(roofArea-1200) > 1.5 {
+		t.Fatalf("courtyard roof area = %.2f m^2, want 1200", roofArea)
+	}
+	// Center (0,0) is open courtyard; (15,0) is inside the building wing; (9.5,0) is within 1m of inner wall.
+	if s.InsideBuilding(Vec3{X: 0, Y: 0}, 0) {
+		t.Fatal("courtyard center reported as inside building")
+	}
+	if !s.InsideBuilding(Vec3{X: 15, Y: 0}, 0) {
+		t.Fatal("building wing reported as outside building")
+	}
+	if !s.InsideBuilding(Vec3{X: 9.5, Y: 0}, 1.0) {
+		t.Fatal("clearance margin near inner courtyard wall ignored")
+	}
+}
 func TestConcaveMeshWindingAndNormals(t *testing.T) {
 	// A 10x10 L with a 6x6 corner removed. Both source windings must produce
 	// exactly the footprint's area on the roof, with no triangles filling the notch.
@@ -116,16 +203,20 @@ func TestDecodeAndRejectUnsupportedSource(t *testing.T) {
  {"type":"node","id":1,"lat":0.001,"lon":0.001},
  {"type":"node","id":2,"lat":0.001,"lon":0.002},
  {"type":"node","id":3,"lat":0.002,"lon":0.001},
+ {"type":"node","id":4,"lat":0.003,"lon":0.003},
+ {"type":"node","id":5,"lat":0.003,"lon":0.004},
+ {"type":"node","id":6,"lat":0.004,"lon":0.003},
  {"type":"way","id":10,"nodes":[1,2,3,1],"tags":{"building":"yes","height":"12"}},
  {"type":"way","id":11,"nodes":[1,99,3,1],"tags":{"building":"yes"}},
- {"type":"way","id":12,"nodes":[1,2,3,1],"tags":{"building":"yes"}},
- {"type":"relation","id":20,"members":[{"type":"way","ref":12}],"tags":{"building":"yes","type":"multipolygon"}}
+ {"type":"way","id":12,"nodes":[4,5,6,4],"tags":{"building":"yes"}},
+ {"type":"relation","id":20,"members":[{"type":"way","ref":12,"role":"outer"}],"tags":{"building":"yes","height":"18","type":"multipolygon"}},
+ {"type":"relation","id":21,"members":[{"type":"way","ref":999,"role":"outer"}],"tags":{"building":"yes","type":"multipolygon"}}
  ]}`
 	d, err := DecodeWithBounds(strings.NewReader(source), bounds)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(d.Buildings) != 1 || d.Buildings[0].ID != "way/10" || d.SkippedRelations != 1 || d.SkippedWays != 2 {
+	if len(d.Buildings) != 2 || d.Buildings[0].ID != "relation/20" || d.Buildings[1].ID != "way/10" || d.SkippedRelations != 1 || d.SkippedWays != 1 {
 		t.Fatalf("unexpected decode: %+v", d)
 	}
 	for _, bad := range []string{`{}`, `{"remark":"query timed out","elements":[]}`, `{"elements":`} {
@@ -136,10 +227,10 @@ func TestDecodeAndRejectUnsupportedSource(t *testing.T) {
 		}
 	}
 	scene, err := Build(d, DefaultHeightPolicy())
-	if err != nil || len(scene.Buildings) != 1 {
+	if err != nil || len(scene.Buildings) != 2 {
 		t.Fatalf("build: %v %+v", err, scene.Issues)
 	}
-	if scene.Buildings[0].Height.Top != 12 {
+	if scene.Buildings[0].Height.Top != 18 || scene.Buildings[1].Height.Top != 12 {
 		t.Fatal("lost source height")
 	}
 }
