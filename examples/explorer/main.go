@@ -204,7 +204,9 @@ type model struct {
 	demSource             tile.Source
 	demEncoding           tile.DEMEncoding
 	demLocal              bool
+	bundledDEM            *pmtiles.Archive
 	useTerrain            bool
+	terrainOverridden     bool
 	terrainGen            uint64
 	terrainCancel         context.CancelFunc
 	cityData              city.Dataset
@@ -254,6 +256,7 @@ func initialModel(medium ntmaps.KittyMedium, loader *neighborhood.Loader, render
 	places = append([]curated.Place{
 		{Name: "Flatiron district", Description: "Bundled neighborhood: real building footprints and heights around Flatiron, Manhattan. Press v for 3D.", Lat: 40.7415, Lon: -73.989, Zoom: 17},
 		{Name: "Stamford downtown", Description: "Bundled neighborhood: Stamford Transportation Center & I-95 corridor, Connecticut (WGS84 ENU reference site). Press v for 3D or s for WMTS imagery.", Lat: 41.0465, Lon: -73.5418, Zoom: 16, Recommended: true},
+		{Name: "Heidelberg Castle", Description: "Bundled 3D hillside & roofs: Schloss Heidelberg & Altstadt, Germany (gabled, skillion, and pyramidal roofs on Königstuhl slope). Press v for 3D.", Lat: 49.4112, Lon: 8.7130, Zoom: 16, Recommended: true, Terrain: true},
 	}, places...)
 	items := make([]list.Item, len(places))
 	for i, p := range places {
@@ -290,8 +293,14 @@ func initialModel(medium ntmaps.KittyMedium, loader *neighborhood.Loader, render
 		fmt.Fprintf(os.Stderr, "bundled tiles: %v\n", err)
 		os.Exit(1)
 	}
+	bundledDEM, err := cityview.BundledTerrain()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "bundled terrain: %v\n", err)
+		os.Exit(1)
+	}
 	m := &model{terminal: terminal, tileLoader: tileLoader, offline: offline,
-		zones: zones, itemPrefix: prefix,
+		bundledDEM: bundledDEM,
+		zones:      zones, itemPrefix: prefix,
 		loader: loader, medium: medium, renderer: renderer, mapMode: ntmaps.RenderGlyph,
 		drapeStyle: -1,
 		mv:         mv,
@@ -353,12 +362,15 @@ func (m *model) requestTerrain() tea.Cmd {
 	if m.cityPane == nil || !m.in3D || !m.useTerrain || len(m.cityData.Buildings) == 0 {
 		return nil
 	}
-	if m.offline && !m.demLocal {
-		return nil
-	}
 	src := m.demSource
 	enc := m.demEncoding
-	if !tile.Fetchable(src) {
+	if m.offline && !m.demLocal {
+		if m.bundledDEM == nil {
+			return nil
+		}
+		src = m.bundledDEM
+		enc = tile.DEMTerrarium
+	} else if !tile.Fetchable(src) {
 		var err error
 		src, enc, _, err = cityview.OpenDEMSource("auto", "", demorun.GeoURL())
 		if err != nil || !tile.Fetchable(src) {
@@ -383,9 +395,10 @@ func (m *model) toggleTerrain() tea.Cmd {
 	if m.cityPane == nil || !m.in3D {
 		return nil
 	}
-	if !m.useTerrain && m.offline && !m.demLocal {
+	if !m.useTerrain && m.offline && !m.demLocal && m.bundledDEM == nil {
 		return nil
 	}
+	m.terrainOverridden = true
 	m.useTerrain = !m.useTerrain
 	if !m.useTerrain {
 		m.stopTerrain()
@@ -562,6 +575,10 @@ func (m *model) Close() {
 	}
 	m.stopLoad()
 	m.mv.Close()
+	if m.bundledDEM != nil {
+		_ = m.bundledDEM.Close()
+		m.bundledDEM = nil
+	}
 	m.terminal.Close()
 	if m.cityPane != nil {
 		m.cityPane.Close()
@@ -616,6 +633,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.cityData = v.result.Data
 		m.cityFlatScene = v.result.Scene
+		if !m.terrainOverridden {
+			m.useTerrain = m.lastPlace.Terrain
+		}
 		m.drapeStyle = -1
 		var cmd tea.Cmd
 		if m.cityPane == nil {
@@ -953,6 +973,7 @@ func main() {
 		m.demSource = demSrc
 		m.demEncoding = demEnc
 		m.useTerrain = true
+		m.terrainOverridden = true
 		_, isArchive := demSrc.(*pmtiles.Archive)
 		m.demLocal = isArchive
 	}
@@ -993,6 +1014,13 @@ func newLoader(dir string, offline bool, client city.Client) (*neighborhood.Load
 		return nil, err
 	}
 	if err = l.Seed(city.Coordinate{Lat: 41.0465, Lon: -73.5418}, 200, stamford); err != nil {
+		return nil, err
+	}
+	heidelberg, err := cityview.BundledHeidelberg()
+	if err != nil {
+		return nil, err
+	}
+	if err = l.Seed(city.Coordinate{Lat: 49.4112, Lon: 8.7130}, 200, heidelberg); err != nil {
 		return nil, err
 	}
 	return l, nil

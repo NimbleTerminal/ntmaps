@@ -32,7 +32,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-func load(file string, live, stamford bool, bounds city.Bounds, explicitBounds bool, client city.Client) (city.Dataset, error) {
+func load(file string, live, stamford, heidelberg bool, bounds city.Bounds, explicitBounds bool, client city.Client) (city.Dataset, error) {
 	if live {
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer cancel()
@@ -43,6 +43,9 @@ func load(file string, live, stamford bool, bounds city.Bounds, explicitBounds b
 	}
 	if stamford {
 		return cityview.BundledStamford()
+	}
+	if heidelberg {
+		return cityview.BundledHeidelberg()
 	}
 	if file == "" {
 		return cityview.Bundled()
@@ -75,6 +78,7 @@ func run() error {
 	geoURL := flag.String("geo-url", demorun.GeoURL(), "NTCloud geo service root (ending in /v1/geo)")
 	file := flag.String("file", "", "local OSM Map/Overpass JSON file (optional bounds object)")
 	stamford := flag.Bool("stamford", false, "use the bundled Stamford, Connecticut neighborhood instead of Flatiron")
+	heidelberg := flag.Bool("heidelberg", false, "use the bundled Heidelberg Castle & Altstadt hillside/roof showcase (enables bundled 3D terrain unless -dem none)")
 	live := flag.Bool("osm", false, "download one small OSM neighborhood instead of using bundled data")
 	lat := flag.Float64("lat", 40.7415, "live/file center latitude")
 	lon := flag.Float64("lon", -73.989, "live/file center longitude")
@@ -105,11 +109,14 @@ func run() error {
 	if *stamford {
 		sources++
 	}
+	if *heidelberg {
+		sources++
+	}
 	if *file != "" {
 		sources++
 	}
 	if sources > 1 {
-		return fmt.Errorf("choose at most one of -osm, -stamford, or -file")
+		return fmt.Errorf("choose at most one of -osm, -stamford, -heidelberg, or -file")
 	}
 	mode := chart.WebGPU
 	if *renderer == "software" {
@@ -127,7 +134,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	d, err := load(*file, *live, *stamford, bounds, explicitBounds, demorun.NeighborhoodClient(*geoURL))
+	d, err := load(*file, *live, *stamford, *heidelberg, bounds, explicitBounds, demorun.NeighborhoodClient(*geoURL))
 	if err != nil {
 		return err
 	}
@@ -138,7 +145,11 @@ func run() error {
 	if len(scene.Buildings) == 0 {
 		return fmt.Errorf("no supported building footprints in this source")
 	}
-	demSrc, demEnc, closeDEM, err := cityview.OpenDEMSource(*demSpec, *demEncoding, *geoURL)
+	effectiveDEM := *demSpec
+	if *heidelberg && strings.TrimSpace(effectiveDEM) == "" {
+		effectiveDEM = "bundled"
+	}
+	demSrc, demEnc, closeDEM, err := cityview.OpenDEMSource(effectiveDEM, *demEncoding, *geoURL)
 	if err != nil {
 		return err
 	}

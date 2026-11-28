@@ -79,6 +79,11 @@ func buildingColors(b city.Volume, mode ColorMode) (wallTop, wallBottom, roof co
 	}
 
 	roof = scaleRGB(wall, 1.07)
+	if b.Height.RoofShape != "" && b.Height.RoofShape != city.RoofFlat {
+		// Default pitched roofs to a muted architectural slate/shingle contrast
+		// when no explicit roof:colour or roof:material tag is recorded.
+		roof = mixRGB(color.RGBA{146, 152, 162, 255}, wall, 0.48)
+	}
 	if taggedRoof, ok := parseOSMColor(firstTag(b.Tags, "roof:colour", "roof:color")); ok {
 		roof = mixRGB(taggedRoof, roof, 0.62)
 	} else if matRoof, ok := materialTone(b.Tags["roof:material"]); ok {

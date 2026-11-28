@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Support `roof:shape` (`pyramidal`, `gabled`, and `skillion`) in `city`:
+  separate `Height.Eaves` from `Height.Top` using `roof:height` and
+  `roof:levels`, parse numeric and compass `roof:direction` plus
+  `roof:orientation=across`, extrude watertight pitched roofs, gable end-walls,
+  and pyramidal tower crowns with analytical normals, shade steep pitched roofs
+  in `examples/internal/cityview`, and bundle a Heidelberg Castle & Altstadt
+  3D hillside/roof showcase (plus offline zoom-14 Terrarium DEM tiles in
+  `terrain.pmtiles`) in `explorer` and `cityview3d -heidelberg`.
 - Add 3D terrain heightfields, building foundation grounding, and raster DEM
   sampling (`city.ElevationFunc`, `BuildOptions.Elevation`,
   `BuildOptions.TerrainGrid`, `Scene.Terrain`, `Scene.Datum`,

@@ -366,3 +366,105 @@ func TestTerrainHeightfieldAndBuildingGrounding(t *testing.T) {
 		t.Fatalf("expected subdivided uphill road segments, got %d segments", len(s.Roads))
 	}
 }
+
+func TestRoofShapesEavesSeparationAndWatertightManifold(t *testing.T) {
+	policy := DefaultHeightPolicy()
+
+	// 1. Eaves height resolution rules.
+	hPyr := policy.Resolve(map[string]string{"height": "40", "roof:height": "10", "roof:shape": "pyramidal"})
+	if hPyr.Top != 40 || hPyr.Eaves != 30 || hPyr.Base != 0 || hPyr.RoofShape != RoofPyramidal {
+		t.Fatalf("pyramidal height = %+v", hPyr)
+	}
+	hGabLevels := policy.Resolve(map[string]string{"building:levels": "3", "roof:levels": "1", "roof:shape": "gabled", "roof:orientation": "across"})
+	if hGabLevels.Top != 12 || hGabLevels.Eaves != 9 || !hGabLevels.RoofAcross || hGabLevels.RoofShape != RoofGabled {
+		t.Fatalf("gabled levels = %+v", hGabLevels)
+	}
+	hGabDefault := policy.Resolve(map[string]string{"building:levels": "2", "roof:shape": "gabled"})
+	if hGabDefault.Top != 9 || hGabDefault.Eaves != 6 {
+		t.Fatalf("gabled implicit 1-level roof = %+v", hGabDefault)
+	}
+	hSkill := policy.Resolve(map[string]string{"height": "190", "roof:height": "25", "roof:shape": "skillion", "roof:direction": "WSW"})
+	if hSkill.Top != 190 || hSkill.Eaves != 165 || !hSkill.HasRoofDirection || math.Abs(hSkill.RoofDirection-247.5) > 1e-6 {
+		t.Fatalf("skillion compass height = %+v", hSkill)
+	}
+
+	// 2. Extrude pyramidal, gabled (along & across), skillion, and non-star U-shape fallback.
+	b, _ := Around(Coordinate{Lat: 41.0465, Lon: -73.5418}, 200)
+	proj := Projection{Origin: b.Center()}
+	rect := func(x0, y0, x1, y1 float64) []Coordinate {
+		return []Coordinate{
+			proj.Unproject(x0, y0),
+			proj.Unproject(x1, y0),
+			proj.Unproject(x1, y1),
+			proj.Unproject(x0, y1),
+			proj.Unproject(x0, y0),
+		}
+	}
+	uShape := []Coordinate{
+		proj.Unproject(-30, -30), proj.Unproject(0, -30), proj.Unproject(0, -5),
+		proj.Unproject(-20, -5), proj.Unproject(-20, 5), proj.Unproject(0, 5),
+		proj.Unproject(0, 30), proj.Unproject(-30, 30), proj.Unproject(-30, -30),
+	}
+
+	d := Dataset{
+		Bounds: b,
+		Buildings: []Building{
+			{ID: "pyramid-tower", Footprint: rect(10, 10, 30, 30), Tags: map[string]string{"building": "yes", "height": "40", "roof:height": "12", "roof:shape": "pyramidal"}},
+			{ID: "gable-along", Footprint: rect(40, 10, 70, 26), Tags: map[string]string{"building": "house", "height": "11", "roof:height": "4", "roof:shape": "gabled"}},
+			{ID: "gable-across", Footprint: rect(40, 35, 70, 51), Tags: map[string]string{"building": "house", "height": "11", "roof:height": "4", "roof:shape": "gabled", "roof:orientation": "across"}},
+			{ID: "skillion-shed", Footprint: rect(-60, 10, -40, 30), Tags: map[string]string{"building": "yes", "height": "15", "roof:height": "5", "roof:shape": "skillion", "roof:direction": "90"}},
+			{ID: "u-pyramid-fallback", Footprint: uShape, Tags: map[string]string{"building": "yes", "height": "18", "roof:height": "6", "roof:shape": "pyramidal"}},
+		},
+	}
+
+	scene, err := Build(d, policy)
+	if err != nil || len(scene.Buildings) != 5 || len(scene.Issues) != 0 {
+		t.Fatalf("build roofs: buildings=%d issues=%v err=%v", len(scene.Buildings), scene.Issues, err)
+	}
+
+	key3 := func(p Vec3) string {
+		return fmt.Sprintf("%.4f,%.4f,%.4f", p.X, p.Y, p.Z)
+	}
+	for _, vol := range scene.Buildings {
+		m := vol.Mesh
+		pitchedFaces := 0
+		maxZ := -1e9
+		halfEdges := map[[2]string]int{}
+		for i := 0; i+2 < len(m.Indices); i += 3 {
+			va, vb, vc := m.Vertices[m.Indices[i]], m.Vertices[m.Indices[i+1]], m.Vertices[m.Indices[i+2]]
+			for _, v := range []Vertex{va, vb, vc} {
+				maxZ = max(maxZ, v.Position.Z)
+				nLen := math.Sqrt(v.Normal.X*v.Normal.X + v.Normal.Y*v.Normal.Y + v.Normal.Z*v.Normal.Z)
+				if math.Abs(nLen-1) > 1e-5 {
+					t.Fatalf("%s non-unit normal %+v", vol.ID, v.Normal)
+				}
+			}
+			ux, uy, uz := vb.Position.X-va.Position.X, vb.Position.Y-va.Position.Y, vb.Position.Z-va.Position.Z
+			wx, wy, wz := vc.Position.X-va.Position.X, vc.Position.Y-va.Position.Y, vc.Position.Z-va.Position.Z
+			nx, ny, nz := uy*wz-uz*wy, uz*wx-ux*wz, ux*wy-uy*wx
+			if nx*va.Normal.X+ny*va.Normal.Y+nz*va.Normal.Z <= 0 {
+				t.Fatalf("%s triangle %d winds against normal %+v", vol.ID, i/3, va.Normal)
+			}
+			if va.Normal.Z > 0.01 && va.Normal.Z < 0.999 {
+				pitchedFaces++
+			}
+			ka, kb, kc := key3(va.Position), key3(vb.Position), key3(vc.Position)
+			halfEdges[[2]string{ka, kb}]++
+			halfEdges[[2]string{kb, kc}]++
+			halfEdges[[2]string{kc, ka}]++
+		}
+		if math.Abs(maxZ-vol.Height.Top) > 1e-4 {
+			t.Fatalf("%s peak Z = %g, want %g", vol.ID, maxZ, vol.Height.Top)
+		}
+		if vol.ID != "u-pyramid-fallback" && pitchedFaces == 0 {
+			t.Fatalf("%s emitted no pitched roof faces", vol.ID)
+		}
+		// Every volume must be a closed watertight 2-manifold (every directed edge matched by its reverse).
+		for edge, count := range halfEdges {
+			rev := [2]string{edge[1], edge[0]}
+			if halfEdges[rev] != count {
+				t.Fatalf("%s non-watertight edge %v (forward=%d reverse=%d)", vol.ID, edge, count, halfEdges[rev])
+			}
+		}
+	}
+}

@@ -97,9 +97,22 @@ const (
 	HeightDefault HeightSource = "default"
 )
 
+type RoofShape string
+
+const (
+	RoofFlat      RoofShape = "flat"
+	RoofPyramidal RoofShape = "pyramidal"
+	RoofGabled    RoofShape = "gabled"
+	RoofSkillion  RoofShape = "skillion"
+)
+
 type Height struct {
-	Top, Base float64
-	Source    HeightSource
+	Top, Eaves, Base float64
+	Source           HeightSource
+	RoofShape        RoofShape
+	RoofDirection    float64 // degrees clockwise from North [0, 360) when HasRoofDirection is true
+	RoofAcross       bool    // true when roof:orientation=across
+	HasRoofDirection bool
 }
 type HeightPolicy struct{ MetersPerLevel, DefaultHeight float64 }
 
@@ -131,20 +144,96 @@ func positive(s string) (float64, bool) {
 	return v, e == nil && finite(v) && v > 0 && v <= 200
 }
 
+func parseRoofShape(s string) RoofShape {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "pyramidal":
+		return RoofPyramidal
+	case "gabled":
+		return RoofGabled
+	case "skillion":
+		return RoofSkillion
+	default:
+		return RoofFlat
+	}
+}
+
+var compassDegrees = map[string]float64{
+	"n": 0, "north": 0,
+	"nne": 22.5,
+	"ne":  45, "northeast": 45,
+	"ene": 67.5,
+	"e":   90, "east": 90,
+	"ese": 112.5,
+	"se":  135, "southeast": 135,
+	"sse": 157.5,
+	"s":   180, "south": 180,
+	"ssw": 202.5,
+	"sw":  225, "southwest": 225,
+	"wsw": 247.5,
+	"w":   270, "west": 270,
+	"wnw": 292.5,
+	"nw":  315, "northwest": 315,
+	"nnw": 337.5,
+}
+
+func parseRoofDirection(s string) (float64, bool) {
+	s = strings.TrimSpace(strings.ToLower(s))
+	s = strings.TrimSuffix(s, "°")
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0, false
+	}
+	if deg, ok := compassDegrees[s]; ok {
+		return deg, true
+	}
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil || !finite(v) {
+		return 0, false
+	}
+	return math.Mod(math.Mod(v, 360)+360, 360), true
+}
+
 // Resolve prefers height (which includes the roof), then floors plus roof height,
-// then the policy default. Malformed tags never poison the scene with NaN/Inf.
+// then the policy default. When roof:shape is pyramidal, gabled, or skillion,
+// Eaves separates the facade wall top from the pitched roof crown.
+// Malformed tags never poison the scene with NaN/Inf.
 func (p HeightPolicy) Resolve(tags map[string]string) Height {
-	h := Height{Top: p.DefaultHeight, Source: HeightDefault}
+	shape := parseRoofShape(tags["roof:shape"])
+	h := Height{Top: p.DefaultHeight, Source: HeightDefault, RoofShape: shape}
+	if dir, ok := parseRoofDirection(tags["roof:direction"]); ok {
+		h.RoofDirection = dir
+		h.HasRoofDirection = true
+	}
+	if strings.EqualFold(strings.TrimSpace(tags["roof:orientation"]), "across") {
+		h.RoofAcross = true
+	}
+
+	explicitRoof, hasExplicitRoof := 0.0, false
+	if roof, ok := meters(tags["roof:height"]); ok && roof > 0 {
+		explicitRoof, hasExplicitRoof = roof, true
+	} else if rl, ok := positive(tags["roof:levels"]); ok {
+		explicitRoof, hasExplicitRoof = rl*p.MetersPerLevel, true
+	}
+
+	var floorsTop float64
 	if v, ok := meters(tags["height"]); ok && v > 0 {
 		h.Top, h.Source = v, HeightTag
 	} else if n, ok := positive(tags["building:levels"]); ok {
-		h.Top, h.Source = n*p.MetersPerLevel, HeightLevels
+		floorsTop = n * p.MetersPerLevel
+		h.Top, h.Source = floorsTop, HeightLevels
 		if roof, ok := meters(tags["roof:height"]); ok {
 			h.Top += roof
-		} else if n, ok := positive(tags["roof:levels"]); ok {
-			h.Top += n * p.MetersPerLevel
+		} else if rl, ok := positive(tags["roof:levels"]); ok {
+			h.Top += rl * p.MetersPerLevel
+		} else if shape != RoofFlat {
+			h.Top += p.MetersPerLevel
+		}
+	} else if shape != RoofFlat && hasExplicitRoof {
+		if explicitRoof >= h.Top {
+			h.Top = explicitRoof + p.MetersPerLevel
 		}
 	}
+
 	if base, ok := meters(tags["min_height"]); ok {
 		h.Base = base
 	} else if n, ok := positive(tags["building:min_level"]); ok {
@@ -153,6 +242,29 @@ func (p HeightPolicy) Resolve(tags map[string]string) Height {
 	if h.Base >= h.Top {
 		h.Base = 0
 	} // Retain a valid visible volume for inconsistent tags.
+
+	if shape == RoofFlat {
+		h.Eaves = h.Top
+		return h
+	}
+
+	span := h.Top - h.Base
+	switch {
+	case hasExplicitRoof:
+		roofRise := min(explicitRoof, span)
+		h.Eaves = h.Top - roofRise
+	case h.Source == HeightLevels && floorsTop > h.Base && floorsTop < h.Top:
+		h.Eaves = floorsTop
+	default:
+		roofRise := min(p.MetersPerLevel, 0.45*span)
+		h.Eaves = h.Top - roofRise
+	}
+	if h.Eaves < h.Base {
+		h.Eaves = h.Base
+	}
+	if h.Eaves > h.Top {
+		h.Eaves = h.Top
+	}
 	return h
 }
 

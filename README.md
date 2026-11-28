@@ -331,8 +331,9 @@ task build-ex-mapview
 ### Map explorer
 
 The richer places/list UI lives in `examples/explorer`. It starts at Flatiron,
-Manhattan; both the Flatiron and downtown Stamford 3D neighborhoods are bundled
-and work without network access.
+Manhattan; the Flatiron, downtown Stamford, and Heidelberg Castle & Altstadt 3D
+neighborhoods (plus zoom-14 Terrarium DEM tiles for all three) are bundled and
+work without network access.
 
 ```sh
 task build-ex-explorer
@@ -425,18 +426,22 @@ Buildings default to cohesive architectural facade tones (honoring OSM
 `building:colour` and `building:material` tags) with vertical ground-contact
 ambient occlusion and base plinth outlines; press **`p`** to toggle diagnostic
 height-provenance colors (orange recorded height, blue floor estimate, gray 9 m
-default). `multipolygon` courtyard relations (`outer`/`inner` rings) and
-`type=building` part groups are extruded with hollow courtyards; open/incomplete
-ways and invalid footprints are omitted and counted in the HUD.
+default). `multipolygon` courtyard relations (`outer`/`inner` rings),
+`type=building` part groups, and `pyramidal` / `gabled` / `skillion` roofs
+(`roof:shape`, `roof:height`, `roof:levels`, `roof:direction`,
+`roof:orientation`) are extruded in 3D; open/incomplete ways and invalid
+footprints are omitted and counted in the HUD.
 
 Load a local OSM Map API/Overpass JSON file with `-file path.json` (or pass
-`-stamford` for the bundled downtown Stamford extract). An optional top-level
+`-stamford` for downtown Stamford, or `-heidelberg` for the bundled Heidelberg
+Castle & Altstadt hillside and pitched-roof showcase). An optional top-level
 `bounds` object uses `south`, `west`, `north`, `east` or OSM Map API `minlat`,
 `minlon`, `maxlat`, `maxlon`; otherwise supply `-lat`, `-lon`, and `-radius` to
 describe its neighborhood. Overpass geometry must be complete, not clipped. A
 single live neighborhood fetch is explicit:
 
 ```sh
+./bin/ntmaps-cityview3d -heidelberg -ground satellite -medium shm
 ./bin/ntmaps-cityview3d -osm -lat 40.7415 -lon -73.989 -radius 200
 ./bin/ntmaps-cityview3d -ground satellite -medium shm
 ./bin/ntmaps-cityview3d -stamford -dem terrarium -medium shm \

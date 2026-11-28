@@ -239,7 +239,8 @@ func (s Scene) footprintGrades(ring []Vec3, holes [][]Vec3) (minGrade, maxGrade,
 }
 
 func groundBuildingHeight(rel Height, minGrade, maxGrade, refGrade float64) Height {
-	h := Height{Source: rel.Source}
+	h := rel
+	roofRise := max(0, rel.Top-rel.Eaves)
 	if rel.Base == 0 {
 		h.Top = max(refGrade+rel.Top, maxGrade+min(rel.Top, 2.0))
 		h.Base = minGrade
@@ -251,14 +252,19 @@ func groundBuildingHeight(rel Height, minGrade, maxGrade, refGrade float64) Heig
 		if h.Base >= h.Top {
 			h.Top = h.Base + max(1.0, rel.Top)
 		}
-		return h
+	} else {
+		h.Base = refGrade + rel.Base
+		h.Top = refGrade + rel.Top
+		if h.Top <= maxGrade {
+			span := max(1.0, rel.Top-rel.Base)
+			h.Base = maxGrade
+			h.Top = maxGrade + span
+		}
 	}
-	h.Base = refGrade + rel.Base
-	h.Top = refGrade + rel.Top
-	if h.Top <= maxGrade {
-		span := max(1.0, rel.Top-rel.Base)
-		h.Base = maxGrade
-		h.Top = maxGrade + span
+	if h.RoofShape == "" || h.RoofShape == RoofFlat || roofRise <= 0 {
+		h.Eaves = h.Top
+	} else {
+		h.Eaves = max(h.Base, h.Top-min(roofRise, h.Top-h.Base))
 	}
 	return h
 }

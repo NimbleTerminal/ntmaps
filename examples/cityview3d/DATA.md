@@ -1,6 +1,7 @@
 # Bundled neighborhood data
 
-Two compact OpenStreetMap extracts live under `../internal/cityview/`:
+Three compact OpenStreetMap extracts and a zoom-14 Terrarium elevation archive
+live under `../internal/cityview/`:
 
 1. `../internal/cityview/neighborhood.json` — Flatiron, Manhattan, downloaded on
    2026-10-18 (default in `cityview3d`, pre-seeded in `explorer`):
@@ -15,6 +16,20 @@ Two compact OpenStreetMap extracts live under `../internal/cityview/`:
    - North: 41.0485; east: -73.5392
    - Source request:
      https://api.openstreetmap.org/api/0.6/map.json?bbox=-73.5444,41.0445,-73.5392,41.0485
+
+3. `../internal/cityview/heidelberg.json` — Heidelberg Castle & Altstadt,
+   Germany, downloaded on 2026-11-28 (`-heidelberg` in `cityview3d`, pre-seeded
+   with automatic 3D terrain in `explorer`):
+   - South: 49.4094; west: 8.7102
+   - North: 49.4130; east: 8.7158
+   - Source request:
+     https://api.openstreetmap.org/api/0.6/map.json?bbox=8.7102,49.4094,8.7158,49.4130
+
+4. `../internal/cityview/terrain.pmtiles` — Seven zoom-14 Terrarium RGB PNG
+   elevation tiles covering the Flatiron, Stamford, and Heidelberg neighborhoods
+   for offline 3D terrain (`-dem bundled` / `-heidelberg` in `cityview3d`, and
+   `T` / `Heidelberg Castle` in `explorer`). Terrain data: Mapzen, USGS 3DEP,
+   SRTM, GMTED, ETOPO1 (https://registry.opendata.aws/terrain-tiles/).
 
 Each extract retains building/building-part and highway ways, their node
 coordinates, building relations, and source tags. Unrelated objects and edit

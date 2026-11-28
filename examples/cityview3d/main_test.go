@@ -8,13 +8,17 @@ import (
 )
 
 func TestBundledLoad(t *testing.T) {
-	d, err := load("", false, false, city.Bounds{}, false, city.Client{})
+	d, err := load("", false, false, false, city.Bounds{}, false, city.Client{})
 	if err != nil || len(d.Buildings) == 0 {
 		t.Fatalf("bundled Flatiron load: %v", err)
 	}
-	s, err := load("", false, true, city.Bounds{}, false, city.Client{})
+	s, err := load("", false, true, false, city.Bounds{}, false, city.Client{})
 	if err != nil || len(s.Buildings) == 0 {
 		t.Fatalf("bundled Stamford load: %v", err)
+	}
+	h, err := load("", false, false, true, city.Bounds{}, false, city.Client{})
+	if err != nil || len(h.Buildings) < 300 {
+		t.Fatalf("bundled Heidelberg load: buildings=%d err=%v", len(h.Buildings), err)
 	}
 }
 

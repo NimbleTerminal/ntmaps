@@ -30,13 +30,31 @@ func OpenDEMSource(spec, encodingFlag, geoBaseURL string) (tile.Source, tile.DEM
 
 	spec = strings.TrimSpace(spec)
 	lower := strings.ToLower(spec)
+	withBundled := func(remote tile.Source) (tile.Source, func()) {
+		b, err := BundledTerrain()
+		if err != nil {
+			return remote, nop
+		}
+		if remote == nil {
+			return b, func() { _ = b.Close() }
+		}
+		return tile.FirstOf(b, remote), func() { _ = b.Close() }
+	}
+
 	switch lower {
 	case "", "none":
 		return nil, enc, nop, nil
+	case "bundled":
+		b, err := BundledTerrain()
+		if err != nil {
+			return nil, enc, nop, err
+		}
+		return b, tile.DEMTerrarium, func() { _ = b.Close() }, nil
 	case "terrarium", "aws":
 		p := tile.Terrarium()
 		p.UserAgent = demorun.UserAgent
-		return p, enc, nop, nil
+		src, cleanup := withBundled(p)
+		return src, enc, cleanup, nil
 	case "ntcloud", "auto":
 		base := strings.TrimSpace(geoBaseURL)
 		if base == "" {
@@ -56,12 +74,14 @@ func OpenDEMSource(spec, encodingFlag, geoBaseURL string) (tile.Source, tile.DEM
 		aws := tile.Terrarium()
 		aws.UserAgent = demorun.UserAgent
 		if runtime.GOOS != "js" && trimmed == city.NTCloudBaseURL && token == "" {
-			return aws, enc, nop, nil
+			src, cleanup := withBundled(aws)
+			return src, enc, cleanup, nil
 		}
 		if lower == "ntcloud" && trimmed != city.NTCloudBaseURL {
 			return nt, enc, nop, nil
 		}
-		return tile.FirstOf(nt, aws), enc, nop, nil
+		src, cleanup := withBundled(tile.FirstOf(nt, aws))
+		return src, enc, cleanup, nil
 	}
 
 	if !explicitEnc && (strings.Contains(lower, "terrain-rgb") || strings.Contains(lower, "mapbox")) {

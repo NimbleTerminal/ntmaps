@@ -154,7 +154,7 @@ func geometry(scene city.Scene, showRoads bool, colorMode ColorMode) chart.Geome
 		for _, v := range b.Mesh.Vertices {
 			var c color.RGBA
 			switch {
-			case v.Normal.Z > 0.5:
+			case v.Normal.Z > 0.01:
 				c = roof
 			case v.Normal.Z < -0.5:
 				c = wallBottom

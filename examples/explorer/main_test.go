@@ -340,3 +340,56 @@ func TestTerrainToggleIn3DPreservesDrapeAndRestoresFlat(t *testing.T) {
 		t.Fatalf("expected flat draped scene after second T, hasTerrain=%v showing=%v", m.cityPane.Scene.HasTerrain(), m.cityPane.GroundShowing())
 	}
 }
+
+func runTerrainBuild(t *testing.T, cmd tea.Cmd) terrainBuilt {
+	t.Helper()
+	var found *terrainBuilt
+	var walk func(tea.Cmd)
+	walk = func(c tea.Cmd) {
+		if c == nil || found != nil {
+			return
+		}
+		msg := c()
+		if tb, ok := msg.(terrainBuilt); ok {
+			found = &tb
+			return
+		}
+		v := reflect.ValueOf(msg)
+		if v.IsValid() && v.Kind() == reflect.Slice {
+			for i := 0; i < v.Len(); i++ {
+				if sub, ok := v.Index(i).Interface().(tea.Cmd); ok {
+					walk(sub)
+				}
+			}
+		}
+	}
+	walk(cmd)
+	if found == nil {
+		t.Fatal("expected terrainBuilt command in batch")
+	}
+	return *found
+}
+
+func TestOfflineBundledHeidelbergHillsideAndRoofsIn3D(t *testing.T) {
+	m := fixture(t)
+	m.list.Select(2) // Heidelberg Castle
+	m.syncMapToSelection()
+	_, loadCmd := m.Update(press("v"))
+	reply := loadReply(t, loadCmd)
+	_, batchCmd := m.Update(reply)
+	tb := runTerrainBuild(t, batchCmd)
+	if tb.err != nil || !tb.scene.HasTerrain() {
+		t.Fatalf("expected offline bundled 3D terrain for Heidelberg, err=%v", tb.err)
+	}
+	m.Update(tb)
+	if !m.cityPane.Scene.HasTerrain() || len(m.cityPane.Scene.Buildings) < 350 {
+		t.Fatalf("expected Heidelberg 3D hillside scene, hasTerrain=%v buildings=%d", m.cityPane.Scene.HasTerrain(), len(m.cityPane.Scene.Buildings))
+	}
+	shapes := map[city.RoofShape]int{}
+	for _, b := range m.cityPane.Scene.Buildings {
+		shapes[b.Height.RoofShape]++
+	}
+	if shapes[city.RoofGabled] < 40 || shapes[city.RoofSkillion] < 5 || shapes[city.RoofPyramidal] < 2 {
+		t.Fatalf("expected rich pitched roofs in Heidelberg showcase, got %v", shapes)
+	}
+}

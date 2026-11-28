@@ -259,11 +259,7 @@ func BuildWithOptions(d Dataset, policy HeightPolicy, options BuildOptions) (Sce
 			continue
 		}
 		ring, bHoles := rings[i], holes[i]
-		h := policy.Resolve(b.Tags)
-		h.Top = min(h.Top, options.MaxHeight)
-		if h.Base >= h.Top {
-			h.Base = 0
-		}
+		h := clampBuildingHeight(policy.Resolve(b.Tags), options.MaxHeight)
 		if s.HasTerrain() {
 			minG, maxG, centroidG := s.footprintGrades(ring, bHoles)
 			refG := centroidG
@@ -284,16 +280,12 @@ func BuildWithOptions(d Dataset, policy HeightPolicy, options BuildOptions) (Sce
 		default:
 			s.Stats.Default++
 		}
-		wallEdges := len(ring)
-		for _, hole := range bHoles {
-			wallEdges += len(hole)
-		}
-		count := 2*len(indices)/3 + 2*wallEdges
+		mesh := buildBuildingMesh(roofPoly, indices, ring, bHoles, h, c)
+		count := len(mesh.Indices) / 3
 		if count > options.MaxTriangles-triangles {
 			return Scene{}, fmt.Errorf("city: scene exceeds %d triangles", options.MaxTriangles)
 		}
 		triangles += count
-		mesh := extrudeRings(roofPoly, indices, ring, bHoles, h, c)
 		for _, v := range mesh.Vertices {
 			p := v.Position
 			s.Min = Vec3{min(s.Min.X, p.X), min(s.Min.Y, p.Y), min(s.Min.Z, p.Z)}
