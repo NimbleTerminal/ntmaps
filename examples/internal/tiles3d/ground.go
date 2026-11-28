@@ -247,6 +247,10 @@ func BuildGroundGeometry(plan GroundPlan, dem *tile.DEMGrid, grid int, drape *Gr
 	if !ok {
 		datumMSL = 0
 	}
+	// Flat sea-level fixtures (such as SampleFS or scenes baked without a DEM,
+	// where FootGeoHeight sits near 0 while local terrain is >8 m higher) offset
+	// relative to FootGeoHeight; georeferenced DEM-baked tilesets use true MSL.
+	useTrueMSL := !(plan.FootGeoHeight <= 1.5 && (datumMSL-plan.FootGeoHeight) > 8.0)
 
 	origin := plan.Origin()
 	localPos := make([]nt3dmath.Vec3, total)
@@ -256,15 +260,19 @@ func BuildGroundGeometry(plan GroundPlan, dem *tile.DEMGrid, grid int, drape *Gr
 			dx := -plan.Extent + (2*plan.Extent)*float64(col)/float64(n)
 			idx := row*stride + col
 			g, err := plan.Frame.Geodetic(nt3dmath.Vec3d{X: plan.CenterX + dx, Y: plan.CenterY + dy, Z: plan.FootZ})
-			relMSL := 0.0
 			if err == nil {
+				targetH := plan.FootGeoHeight - groundSurfaceBias
 				if msl, sOK := dem.Sample(g.Lat, g.Lon); sOK {
-					relMSL = msl - datumMSL
+					if useTrueMSL {
+						targetH = msl - groundSurfaceBias
+					} else {
+						targetH = plan.FootGeoHeight + (msl - datumMSL) - groundSurfaceBias
+					}
 				}
 				enuPt := plan.Frame.Point(nt3dgeo.Geodetic{
 					Lat:    g.Lat,
 					Lon:    g.Lon,
-					Height: plan.FootGeoHeight + relMSL - groundSurfaceBias,
+					Height: targetH,
 				})
 				localPos[idx] = nt3dmath.Vec3{
 					X: float32(enuPt.X - origin[0]),

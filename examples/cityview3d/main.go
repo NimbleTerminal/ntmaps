@@ -95,6 +95,8 @@ func run() error {
 	mediumFlag := flag.String("medium", "direct", "Kitty transport: direct or shm")
 	snapshot := flag.String("snapshot", "", "save a 1280x720 PNG and exit without opening a terminal")
 	export := flag.String("export", "", "write the built scene as a Wavefront OBJ file and exit without opening a terminal")
+	exportGLB := flag.String("export-glb", "", "write the built scene as a binary glTF 2.0 (.glb) file and exit without opening a terminal")
+	export3DTiles := flag.String("export-3dtiles", "", "bake the built scene into a multi-LOD OGC 3D Tiles 1.1 directory and exit without opening a terminal")
 	flag.Parse()
 	explicitBounds := false
 	flag.Visit(func(f *flag.Flag) {
@@ -165,19 +167,45 @@ func run() error {
 			return fmt.Errorf("terrain DEM: %w", err)
 		}
 	}
-	if *export != "" {
-		f, err := os.Create(*export)
-		if err != nil {
-			return err
+	if *export != "" || *exportGLB != "" || *export3DTiles != "" {
+		if *export != "" {
+			f, err := os.Create(*export)
+			if err != nil {
+				return err
+			}
+			err = cityview.WriteOBJ(f, d, scene)
+			if closeErr := f.Close(); err == nil {
+				err = closeErr
+			}
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(os.Stderr, "%s: %d buildings, %d road segments\n", *export, len(scene.Buildings), len(scene.Roads))
 		}
-		err = cityview.WriteOBJ(f, d, scene)
-		if closeErr := f.Close(); err == nil {
-			err = closeErr
+		if *exportGLB != "" {
+			f, err := os.Create(*exportGLB)
+			if err != nil {
+				return err
+			}
+			err = cityview.WriteGLB(f, d, scene)
+			if closeErr := f.Close(); err == nil {
+				err = closeErr
+			}
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(os.Stderr, "%s: %d buildings, %d road segments (glTF 2.0 binary)\n", *exportGLB, len(scene.Buildings), len(scene.Roads))
 		}
-		if err != nil {
-			return err
+		if *export3DTiles != "" {
+			var extraCredit string
+			if demSrc != nil {
+				extraCredit = demSrc.Info().Attribution
+			}
+			if err := cityview.Write3DTiles(*export3DTiles, d, scene, cityview.TilesetOptions{Copyright: extraCredit}); err != nil {
+				return err
+			}
+			fmt.Fprintf(os.Stderr, "%s: baked OGC 3D Tiles 1.1 (%d buildings, %d road segments)\n", *export3DTiles, len(scene.Buildings), len(scene.Roads))
 		}
-		fmt.Fprintf(os.Stderr, "%s: %d buildings, %d road segments\n", *export, len(scene.Buildings), len(scene.Roads))
 		return nil
 	}
 	pane, err := cityview.New(d, scene, mode, medium)

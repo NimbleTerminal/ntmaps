@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Add deterministic binary glTF 2.0 (`-export-glb` / `cityview.WriteGLB` /
+  `EncodeGLB`) and multi-LOD OGC 3D Tiles 1.1 (`-export-3dtiles` /
+  `cityview.Bake3DTiles` / `Write3DTiles`) baking in `examples/cityview3d` and
+  `examples/internal/cityview`, exporting extruded S3DB buildings, architectural
+  shading, 3D terrain, and street ribbons into standalone `.glb` models or
+  WGS84 ECEF quadtree tilesets (`tileset.json` + OBB-massing `coarse.glb` +
+  `nw`/`ne`/`sw`/`se.glb` leaf tiles) that stream directly in `tiles3dview` and
+  `ntcloud-geo`.
 - Complete the OpenStreetMap Simple 3D Buildings roof suite in `city` with
   watertight OBB-ridge `hipped` (`half-hipped`), homothetic curb-beveled
   `mansard`, multi-tier cupola `dome` (`onion`), and dual-pitch `gambrel`

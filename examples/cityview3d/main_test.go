@@ -70,3 +70,22 @@ func TestOpenDEMSourceModesAndEncodings(t *testing.T) {
 		t.Fatal("accepted invalid DEM encoding")
 	}
 }
+
+func TestBundledStamfordGLBAnd3DTilesBake(t *testing.T) {
+	d, err := load("", false, true, false, city.Bounds{}, false, city.Client{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scene, err := city.Build(d, city.DefaultHeightPolicy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	glb, err := cityview.EncodeGLB(d, scene)
+	if err != nil || len(glb) < 1024 {
+		t.Fatalf("EncodeGLB Stamford: len=%d err=%v", len(glb), err)
+	}
+	dir := t.TempDir()
+	if err := cityview.Write3DTiles(dir, d, scene, cityview.TilesetOptions{}); err != nil {
+		t.Fatalf("Write3DTiles Stamford: %v", err)
+	}
+}

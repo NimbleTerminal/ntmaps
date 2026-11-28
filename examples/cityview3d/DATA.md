@@ -50,15 +50,30 @@ omitted and reported in the HUD.
 
 ## Exporting the built scene
 
-`-export` writes the extruded scene as a Wavefront OBJ file and exits without
-opening a terminal or a GPU device:
+`-export`, `-export-glb`, and `-export-3dtiles` write the extruded scene
+headlessly and exit without opening a terminal or a GPU device:
 
     go -C examples run ./cityview3d -export /tmp/flatiron.obj
+    go -C examples run ./cityview3d -heidelberg -export-glb /tmp/heidelberg.glb
+    go -C examples run ./cityview3d -heidelberg -export-3dtiles /tmp/heidelberg-3dtiles
 
-It works with `-file` and `-osm` too. The file has one object per building
-(`building <osm id>`), a `ground` quad (or terrain mesh) and a width-scaled
-`roads` ribbon mesh, in east/north/up meters about the center of the bounds,
-with the viewer's vertex colors. The output is the same bytes on every run for
-the same source, and its header carries the attribution above; anything
-redistributing the file must keep it. nt3d's toon demo embeds an export of the
-bundled neighborhood.
+They work with `-file`, `-stamford`, `-heidelberg`, `-osm`, and `-dem` too:
+
+- `-export FILE.obj` writes a Wavefront OBJ file with one object per building
+  (`building <osm id>`), a `ground` quad (or terrain mesh), and a width-scaled
+  `roads` ribbon mesh in east/north/up meters about the center of the bounds,
+  with vertex colors (`nt3d`'s toon demo embeds an export of the bundled
+  neighborhood).
+- `-export-glb FILE.glb` writes a single binary glTF 2.0 model with named
+  `ground`, `buildings`, and `roads` nodes, architectural facade/roof vertex
+  colors (with ground-contact ambient occlusion), analytical normals, and
+  OpenStreetMap attribution in `asset.copyright`.
+- `-export-3dtiles DIR` bakes a multi-LOD OGC 3D Tiles 1.1 directory in WGS84
+  ECEF coordinates (`tileset.json`, a simplified OBB-massing `coarse.glb` root
+  with `refine: "REPLACE"`, and quadrant `nw.glb` / `ne.glb` / `sw.glb` /
+  `se.glb` leaf tiles), ready to stream in `tiles3dview -tileset DIR` or serve
+  from `ntcloud-geo`.
+
+All three exports produce identical bytes on every run for the same source and
+preserve the OpenStreetMap attribution above; anything redistributing the files
+must keep it.
