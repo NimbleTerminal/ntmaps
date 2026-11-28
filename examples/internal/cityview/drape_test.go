@@ -10,6 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	chart "github.com/NimbleMarkets/ntcharts3d"
+	"nimbleterminal.dev/ntmaps/city"
 	"nimbleterminal.dev/ntmaps/tile"
 	picture "nimbleterminal.dev/ntpicture"
 )
@@ -135,5 +136,61 @@ func TestBuildingColorsHonorTagsAndVerticalAO(t *testing.T) {
 	}
 	if roof == top {
 		t.Fatalf("expected copper roof tone distinct from brick wall: roof=%+v top=%+v", roof, top)
+	}
+}
+
+func TestTerrainGroundDrapeAndReplaceScene(t *testing.T) {
+	d, err := BundledStamford()
+	if err != nil {
+		t.Fatal(err)
+	}
+	flatScene, err := city.Build(d, city.DefaultHeightPolicy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj := flatScene.Projection
+	terrainScene, err := city.BuildWithOptions(d, city.DefaultHeightPolicy(), city.BuildOptions{
+		TerrainGrid: 16,
+		Elevation: func(c city.Coordinate) (float64, bool) {
+			x, y := proj.Project(c)
+			return 18.0 + 0.08*x + 0.06*y, true
+		},
+	})
+	if err != nil || !terrainScene.HasTerrain() {
+		t.Fatalf("build terrain scene: hasTerrain=%v err=%v", terrainScene.HasTerrain(), err)
+	}
+
+	m, err := New(d, flatScene, chart.Software, picture.KittyMediumDirect)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	m.SetSize(110, 32)
+
+	drape, err := RenderGround(context.Background(), m.Bounds, GroundOptions{
+		Source: syntheticSource{},
+		Loader: tile.NewLoader(tile.Options{}),
+		Label:  "Ortho",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.SetGround(drape)
+	flatImg, _, err := m.Chart.Snapshot(320, 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flatPix := bytes.Clone(flatImg.(*image.RGBA).Pix)
+
+	m.ReplaceScene(d, terrainScene)
+	if !m.GroundShowing() || !strings.Contains(m.View().Content, "Ortho z18 + terrain") {
+		t.Fatalf("expected draped terrain HUD after ReplaceScene:\n%s", m.View().Content)
+	}
+	terrainImg, _, err := m.Chart.Snapshot(320, 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(flatPix, terrainImg.(*image.RGBA).Pix) {
+		t.Fatal("3D terrain heightfield did not alter draped scene snapshot")
 	}
 }

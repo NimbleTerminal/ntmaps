@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"nimbleterminal.dev/ntmaps/internal/geohttp"
 	"nimbleterminal.dev/ntmaps/internal/httpua"
 )
 
@@ -166,6 +167,11 @@ type Provider struct {
 	MaxZoom     int
 	Placeholder color.Color
 
+	// Token is an optional HTTPS Bearer token (for example for NTCloud DEM
+	// or private XYZ endpoints). Tokens require HTTPS; redirects must stay
+	// on the request origin.
+	Token string
+
 	// Client performs the HTTP requests. nil uses a client with a 30s
 	// timeout.
 	Client *http.Client
@@ -245,7 +251,7 @@ func (p Provider) TileDataMeta(ctx context.Context, id ID, validators Validators
 	if client == nil {
 		client = defaultClient
 	}
-	resp, err := client.Do(req)
+	resp, err := geohttp.Do(client, req, p.Token)
 	if err != nil {
 		return result, err
 	}
@@ -370,5 +376,17 @@ func OpenRailwayMap() Provider {
 		Shards:      []string{"a", "b", "c"},
 		Attribution: "Railways (c) OpenRailwayMap, CC BY-SA",
 		MaxZoom:     19,
+	}
+}
+
+// Terrarium is the Mapzen / AWS Open Data global elevation tileset encoded in
+// Terrarium RGB PNG format (zooms 0..15, 256×256).
+func Terrarium() Provider {
+	return Provider{
+		Name:        "aws-terrarium",
+		URL:         "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png",
+		Attribution: "Terrain data (c) Mapzen, USGS 3DEP, SRTM, GMTED, ETOPO1",
+		TileSize:    256,
+		MaxZoom:     15,
 	}
 }

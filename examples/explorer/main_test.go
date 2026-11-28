@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"image"
 	"math"
 	"reflect"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"charm.land/lipgloss/v2"
 	chart "github.com/NimbleMarkets/ntcharts3d"
 	"nimbleterminal.dev/ntmaps/city"
+	"nimbleterminal.dev/ntmaps/tile"
 	picture "nimbleterminal.dev/ntpicture"
 )
 
@@ -279,5 +281,62 @@ func TestOfflineBundledStamfordLoadsIn3D(t *testing.T) {
 	enterCity(t, m)
 	if !m.cached || len(m.cityPane.Scene.Buildings) < 90 {
 		t.Fatalf("expected cached offline Stamford 3D scene, got cached=%v buildings=%d", m.cached, len(m.cityPane.Scene.Buildings))
+	}
+}
+
+type testDEMSource struct{}
+
+func (testDEMSource) Info() tile.Info {
+	return tile.Info{Name: "test-dem", Attribution: "Test DEM", TileSize: 64, MaxZoom: 14}
+}
+
+func (testDEMSource) Tile(_ context.Context, id tile.ID) (image.Image, error) {
+	img := image.NewNRGBA(image.Rect(0, 0, 64, 64))
+	ox, oy := float64(id.X*64), float64(id.Y*64)
+	for py := 0; py < 64; py++ {
+		for px := 0; px < 64; px++ {
+			lat, lng := tile.Unproject(ox+float64(px)+0.5, oy+float64(py)+0.5, id.Z, 64)
+			elev := 20.0 + (lat-40.7415)*5000.0 + (lng+73.989)*3000.0
+			img.SetNRGBA(px, py, tile.EncodeTerrariumPixel(elev))
+		}
+	}
+	return img, nil
+}
+
+func TestTerrainToggleIn3DPreservesDrapeAndRestoresFlat(t *testing.T) {
+	m := fixture(t)
+	m.Update(tea.WindowSizeMsg{Width: 150, Height: 40})
+	m.demSource = testDEMSource{}
+	m.demLocal = true
+
+	_, loadCmd := m.Update(press("v"))
+	reply := loadReply(t, loadCmd)
+	_, batchCmd := m.Update(reply)
+	drapeMsg := runGroundDrape(t, batchCmd)
+	m.Update(drapeMsg)
+	if m.cityPane.Scene.HasTerrain() {
+		t.Fatal("expected flat ground before pressing T")
+	}
+
+	_, terrainCmd := m.Update(press("T"))
+	if terrainCmd == nil {
+		t.Fatal("expected terrain build command on T")
+	}
+	msg, ok := terrainCmd().(terrainBuilt)
+	if !ok || msg.err != nil {
+		t.Fatalf("terrain build failed: %#v", msg)
+	}
+	m.Update(msg)
+	if !m.cityPane.Scene.HasTerrain() || !m.cityPane.GroundShowing() {
+		t.Fatalf("expected draped 3D terrain scene, hasTerrain=%v showing=%v", m.cityPane.Scene.HasTerrain(), m.cityPane.GroundShowing())
+	}
+	if !strings.Contains(m.cityPane.View().Content, "OSM z18 + terrain") || !strings.Contains(m.View().Content, "· terrain") {
+		t.Fatalf("expected terrain indicator in 3D HUD and footer:\n%s", m.View().Content)
+	}
+
+	// Pressing T again restores the flat ground mesh while keeping the drape.
+	m.Update(press("T"))
+	if m.cityPane.Scene.HasTerrain() || !m.cityPane.GroundShowing() {
+		t.Fatalf("expected flat draped scene after second T, hasTerrain=%v showing=%v", m.cityPane.Scene.HasTerrain(), m.cityPane.GroundShowing())
 	}
 }

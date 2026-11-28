@@ -179,7 +179,7 @@ func (k appKeys) ShortHelp() []key.Binding {
 }
 func (k appKeys) FullHelp() [][]key.Binding {
 	if k.in3D {
-		return [][]key.Binding{k.ShortHelp(), {k.refresh, demorun.Binding("S", "style"), demorun.Binding("m", "ground"), demorun.Binding("p", "colors"), demorun.Binding("0", "reset"), k.mode}}
+		return [][]key.Binding{k.ShortHelp(), {k.refresh, demorun.Binding("S", "style"), demorun.Binding("m", "ground"), demorun.Binding("T", "terrain"), demorun.Binding("p", "colors"), demorun.Binding("0", "reset"), k.mode}}
 	}
 	return [][]key.Binding{k.ShortHelp(), {k.optZoom, k.style, k.overlay, k.fit, k.frame}}
 }
@@ -191,10 +191,24 @@ type groundDraped struct {
 	err        error
 }
 
+type terrainBuilt struct {
+	generation uint64
+	scene      city.Scene
+	err        error
+}
+
 type model struct {
 	terminal              *picture.TerminalSession
 	tileLoader            *tile.Loader
 	offline               bool
+	demSource             tile.Source
+	demEncoding           tile.DEMEncoding
+	demLocal              bool
+	useTerrain            bool
+	terrainGen            uint64
+	terrainCancel         context.CancelFunc
+	cityData              city.Dataset
+	cityFlatScene         city.Scene
 	pointer               pointerState
 	zones                 *zone.Manager
 	itemPrefix            string
@@ -327,6 +341,62 @@ func (m *model) stopDrape() {
 	}
 }
 
+func (m *model) stopTerrain() {
+	m.terrainGen++
+	if m.terrainCancel != nil {
+		m.terrainCancel()
+		m.terrainCancel = nil
+	}
+}
+
+func (m *model) requestTerrain() tea.Cmd {
+	if m.cityPane == nil || !m.in3D || !m.useTerrain || len(m.cityData.Buildings) == 0 {
+		return nil
+	}
+	if m.offline && !m.demLocal {
+		return nil
+	}
+	src := m.demSource
+	enc := m.demEncoding
+	if !tile.Fetchable(src) {
+		var err error
+		src, enc, _, err = cityview.OpenDEMSource("auto", "", demorun.GeoURL())
+		if err != nil || !tile.Fetchable(src) {
+			return nil
+		}
+	}
+	m.stopTerrain()
+	gen := m.terrainGen
+	data := m.cityData
+	baseScene := m.cityFlatScene
+	loader := m.tileLoader
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	m.terrainCancel = cancel
+	return func() tea.Msg {
+		defer cancel()
+		scene, err := cityview.BuildTerrainScene(ctx, data, baseScene, src, enc, loader, 32)
+		return terrainBuilt{generation: gen, scene: scene, err: err}
+	}
+}
+
+func (m *model) toggleTerrain() tea.Cmd {
+	if m.cityPane == nil || !m.in3D {
+		return nil
+	}
+	if !m.useTerrain && m.offline && !m.demLocal {
+		return nil
+	}
+	m.useTerrain = !m.useTerrain
+	if !m.useTerrain {
+		m.stopTerrain()
+		if len(m.cityFlatScene.Buildings) > 0 {
+			return m.cityPane.ReplaceScene(m.cityData, m.cityFlatScene)
+		}
+		return nil
+	}
+	return m.requestTerrain()
+}
+
 func (m *model) requestDrape() tea.Cmd {
 	if m.cityPane == nil || !m.in3D {
 		return nil
@@ -403,6 +473,7 @@ func (m *model) stopLoad() {
 		m.cancel = nil
 	}
 	m.stopDrape()
+	m.stopTerrain()
 	m.loading = false
 }
 func (m *model) requestCity(refresh bool) tea.Cmd {
@@ -524,6 +595,15 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.drapeStyle = v.style
 		return m, m.cityPane.SetGround(v.drape)
+	case terrainBuilt:
+		if v.generation != m.terrainGen || m.cityPane == nil || !m.in3D || !m.useTerrain {
+			return m, nil
+		}
+		m.terrainCancel = nil
+		if v.err != nil {
+			return m, nil
+		}
+		return m, m.cityPane.ReplaceScene(m.cityData, v.scene)
 	case cityLoaded:
 		if v.generation != m.request || !m.in3D {
 			return m, nil
@@ -534,6 +614,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if v.err != nil {
 			return m, nil
 		}
+		m.cityData = v.result.Data
+		m.cityFlatScene = v.result.Scene
 		m.drapeStyle = -1
 		var cmd tea.Cmd
 		if m.cityPane == nil {
@@ -548,7 +630,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.cityKey = v.key
 		m.cached = v.result.Cached
 		L := m.layout()
-		return m, tea.Batch(m.cityPane.SetSize(L.mapInnerW, L.mapInnerH), cmd, m.requestDrape())
+		return m, tea.Batch(m.cityPane.SetSize(L.mapInnerW, L.mapInnerH), cmd, m.requestDrape(), m.requestTerrain())
 	case tea.KeyPressMsg:
 		if v.String() == "ctrl+c" {
 			return m, m.quit()
@@ -582,6 +664,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.style = (m.style + 1) % len(styles)
 				mapCmd := m.mv.SetTileSource(m.baseSource())
 				return m, tea.Batch(mapCmd, m.requestDrape())
+			case "T":
+				return m, m.toggleTerrain()
 			}
 			if m.loading || m.loadErr != nil || m.cityPane == nil {
 				return m, nil
@@ -801,6 +885,9 @@ func (m *model) View() tea.View {
 
 	if m.in3D {
 		status = "3D · " + m.lastPlace.Name + " · " + styles[m.style].name + " · 200 m neighborhood"
+		if m.cityPane != nil && m.cityPane.Scene.HasTerrain() {
+			status += " · terrain"
+		}
 		if m.cached {
 			status += " · cached"
 		}
@@ -826,6 +913,8 @@ func main() {
 	mediumFlag := flag.String("medium", defaultMedium, "Kitty transport: direct or shm")
 	rendererFlag := flag.String("renderer", "gpu", "3D renderer: gpu or software")
 	geoURL := flag.String("geo-url", demorun.GeoURL(), "NTCloud geo service root (ending in /v1/geo)")
+	demFlag := flag.String("dem", "", "3D terrain DEM source: none, terrarium, ntcloud, auto, a local .pmtiles file, or a tile URL")
+	demEncodingFlag := flag.String("dem-encoding", "", "DEM pixel encoding: terrarium or mapbox")
 	offline := flag.Bool("offline", false, "use cached/bundled neighborhoods only")
 	cacheDir := flag.String("cache-dir", defaultCacheDir(), "neighborhood cache directory; empty disables disk cache")
 	flag.Parse()
@@ -853,10 +942,23 @@ func main() {
 	if *cacheDir != "" && !*offline {
 		tileDir = tile.DefaultDir()
 	}
+	demSrc, demEnc, closeDEM, err := cityview.OpenDEMSource(*demFlag, *demEncodingFlag, *geoURL)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	defer closeDEM()
 	m := initialModel(medium, loader, renderer, tileDir, *offline)
+	if demSrc != nil {
+		m.demSource = demSrc
+		m.demEncoding = demEnc
+		m.useTerrain = true
+		_, isArchive := demSrc.(*pmtiles.Archive)
+		m.demLocal = isArchive
+	}
 	err = demorun.Run(m, "explorer", "Explore maps and 3D buildings", demorun.Keys{
 		Primary: []key.Binding{demorun.Binding("v", "2D / 3D"), demorun.Binding("j", "Next place"), demorun.Binding("k", "Previous place"), demorun.Binding("left", "Left"), demorun.Binding("right", "Right")},
-		More:    []key.Binding{demorun.Binding("+", "Zoom in"), demorun.Binding("-", "Zoom out"), demorun.Binding("S", "Style"), demorun.Binding("m", "Ground"), demorun.Binding("t", "Renderer"), demorun.Binding("w", "Move forward"), demorun.Binding("R", "Refresh 3D")},
+		More:    []key.Binding{demorun.Binding("+", "Zoom in"), demorun.Binding("-", "Zoom out"), demorun.Binding("S", "Style"), demorun.Binding("m", "Ground"), demorun.Binding("T", "Terrain"), demorun.Binding("t", "Renderer"), demorun.Binding("w", "Move forward"), demorun.Binding("R", "Refresh 3D")},
 	})
 	m.Close()
 	if err != nil {

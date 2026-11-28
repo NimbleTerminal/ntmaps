@@ -151,7 +151,9 @@ ortho, err := tile.OpenWMTS(ctx, "https://geo.nimbleterminal.com/v1/geo/wmts/1.0
 mv.SetTileSource(tile.FirstOf(ortho, tile.OpenStreetMap()))
 ```
 
-`tile.WMTS` handles RESTful resource templates (`{TileMatrix}`, `{TileRow}`, `{TileCol}`, custom dimensions) and KVP `GetTile` endpoints, non-numeric matrix identifiers (such as `EPSG:3857:14`), and `TileMatrixSetLimits` so requests outside a local orthoimagery extent immediately fall through in `tile.FirstOf` without network traffic. `tile.OGCTiles`, `tile.ParseOGCTileSet`, and `tile.OpenOGCTiles` do the same for OGC API - Tiles `TileSet` and `TileSets` JSON documents. Both implement `tile.MetadataSource` for disk caching and `ETag` revalidation, sanitize remote attribution text, and enforce HTTPS and same-origin rules when `Token` is set.
+`tile.WMTS` handles RESTful resource templates (`{TileMatrix}`, `{TileRow}`, `{TileCol}`, custom dimensions) and KVP `GetTile` endpoints, non-numeric matrix identifiers (such as `EPSG:3857:14`), and `TileMatrixSetLimits` so requests outside a local orthoimagery extent immediately fall through in `tile.FirstOf` without network traffic. `tile.OGCTiles`, `tile.ParseOGCTileSet`, and `tile.OpenOGCTiles` do the same for OGC API - Tiles `TileSet` and `TileSets` JSON documents. Both implement `tile.MetadataSource` for disk caching and `ETag` revalidation, sanitize remote attribution text, and enforce HTTPS and same-origin rules when `Token` is set (`tile.Provider.Token` applies the same HTTPS Bearer rule to XYZ endpoints).
+
+For 3D terrain elevation, `tile.LoadDEM` stitches and bilinearly samples raster DEM tiles (`tile.DEMTerrarium` from `tile.Terrarium()` or NTCloud `/v1/geo/dem/{z}/{x}/{y}.png`, and `tile.DEMMapbox` Terrain-RGB archives) into an immutable `tile.DEMGrid` ready for `city.BuildOptions{Elevation: ...}`.
 
 Offline, a [PMTiles](https://github.com/protomaps/PMTiles) archive is a source too, from a local file or a server that honors range requests:
 
@@ -342,7 +344,8 @@ to filter the list. Filtering owns keyboard input until accepted or canceled.
 Arrows pan in 2D and orbit/tilt in 3D. In 3D, the active map/satellite/WMTS style
 is draped onto the neighborhood ground plane (offline at zoom 18 for Flatiron);
 WASD moves, E/F rises/lowers, `+`/`-` zooms, `S` cycles ground style, `m` toggles
-the ground drape, `p` toggles architectural vs. height-provenance building colors,
+the ground drape, `T` toggles 3D DEM terrain heightfields (`-dem`), `p` toggles
+architectural vs. height-provenance building colors,
 `0` resets the camera, and `t` switches GPU/software. In 2D, `s`
 changes map/satellite style, `f` cycles fit, and `[`/`]` changes optical zoom.
 `g` toggles glyph/Kitty output in either view; `?` expands the help.
@@ -436,7 +439,7 @@ single live neighborhood fetch is explicit:
 ```sh
 ./bin/ntmaps-cityview3d -osm -lat 40.7415 -lon -73.989 -radius 200
 ./bin/ntmaps-cityview3d -ground satellite -medium shm
-./bin/ntmaps-cityview3d -stamford -medium shm \
+./bin/ntmaps-cityview3d -stamford -dem terrarium -medium shm \
   -wmts https://cteco.uconn.edu/ctraster/rest/services/images/Ortho_2023_tiled/ImageServer/WMTS/1.0.0/WMTSCapabilities.xml
 ./bin/ntmaps-cityview3d -snapshot /tmp/city.png
 ./bin/ntmaps-cityview3d -export /tmp/city.obj

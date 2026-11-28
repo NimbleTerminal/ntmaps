@@ -2,6 +2,8 @@ package main
 
 import (
 	"nimbleterminal.dev/ntmaps/city"
+	"nimbleterminal.dev/ntmaps/examples/internal/cityview"
+	"nimbleterminal.dev/ntmaps/tile"
 	"testing"
 )
 
@@ -36,5 +38,31 @@ func TestOpenGroundSourceSelectionAndValidation(t *testing.T) {
 	}
 	if _, _, _, err := openGroundSource("unknown", "", "", "", ""); err == nil {
 		t.Fatal("accepted unknown -ground style")
+	}
+}
+
+func TestOpenDEMSourceModesAndEncodings(t *testing.T) {
+	src, _, cleanup, err := cityview.OpenDEMSource("", "", "")
+	if err != nil || src != nil {
+		t.Fatalf("empty DEM spec must stay nil/offline, got src=%v err=%v", src, err)
+	}
+	cleanup()
+
+	for _, mode := range []string{"terrarium", "ntcloud", "auto"} {
+		src, enc, cleanup, err := cityview.OpenDEMSource(mode, "", "")
+		if err != nil || src == nil || enc != tile.DEMTerrarium {
+			t.Fatalf("mode %q failed: src=%v enc=%v err=%v", mode, src, enc, err)
+		}
+		cleanup()
+	}
+
+	src, enc, cleanup, err := cityview.OpenDEMSource("https://api.example/v4/mapbox.terrain-rgb/{z}/{x}/{y}.png", "", "")
+	if err != nil || src == nil || enc != tile.DEMMapbox {
+		t.Fatalf("auto mapbox encoding failed: src=%v enc=%v err=%v", src, enc, err)
+	}
+	cleanup()
+
+	if _, _, _, err := cityview.OpenDEMSource("terrarium", "bad-enc", ""); err == nil {
+		t.Fatal("accepted invalid DEM encoding")
 	}
 }

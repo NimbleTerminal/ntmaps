@@ -286,3 +286,83 @@ func TestProjectionRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestTerrainHeightfieldAndBuildingGrounding(t *testing.T) {
+	b, _ := Around(Coordinate{Lat: 41.0465, Lon: -73.5418}, 200)
+	proj := Projection{Origin: b.Center()}
+	ringCoords := func(x0, y0, x1, y1 float64) []Coordinate {
+		return []Coordinate{
+			proj.Unproject(x0, y0),
+			proj.Unproject(x1, y0),
+			proj.Unproject(x1, y1),
+			proj.Unproject(x0, y1),
+			proj.Unproject(x0, y0),
+		}
+	}
+	d := Dataset{
+		Bounds: b,
+		Buildings: []Building{
+			// Uphill complex: parent outline superseded by a 15m podium + raised 15..45m tower part.
+			{ID: "outline", Footprint: ringCoords(40, 20, 80, 60), Tags: map[string]string{"building": "yes", "height": "45"}},
+			{ID: "podium", Footprint: ringCoords(40, 20, 80, 60), Part: true, Tags: map[string]string{"building:part": "yes", "height": "15"}},
+			{ID: "tower", Footprint: ringCoords(50, 30, 70, 50), Part: true, Tags: map[string]string{"building:part": "yes", "min_height": "15", "height": "45"}},
+			// Downhill standalone building on the west slope.
+			{ID: "valley", Footprint: ringCoords(-90, -20, -60, 10), Tags: map[string]string{"building": "yes", "height": "12"}},
+		},
+		Roads: []Road{
+			{ID: "hill-rd", Highway: "primary", Points: []Coordinate{proj.Unproject(-150, 0), proj.Unproject(150, 0)}},
+		},
+	}
+
+	// Datum 100 m at origin + 10% east slope (z = 100 + 0.1*x + 0.05*y).
+	slope := func(c Coordinate) (float64, bool) {
+		x, y := proj.Project(c)
+		if x > 180 {
+			return 0, false // test edge void propagation
+		}
+		return 100.0 + 0.1*x + 0.05*y, true
+	}
+
+	s, err := BuildWithOptions(d, DefaultHeightPolicy(), BuildOptions{
+		Elevation:   slope,
+		TerrainGrid: 16,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.HasTerrain() || s.TerrainGrid != 16 || len(s.Terrain.Vertices) != 17*17 || len(s.Terrain.Indices) != 6*16*16 {
+		t.Fatalf("unexpected terrain mesh: grid=%d verts=%d idx=%d", s.TerrainGrid, len(s.Terrain.Vertices), len(s.Terrain.Indices))
+	}
+	if math.Abs(s.Datum-100.0) > 1e-3 {
+		t.Fatalf("expected Datum 100.0, got %g", s.Datum)
+	}
+	if math.Abs(s.GroundElevation(0, 0)) > 0.05 {
+		t.Fatalf("expected ~0 grade at origin, got %g", s.GroundElevation(0, 0))
+	}
+
+	byID := map[string]Volume{}
+	for _, v := range s.Buildings {
+		byID[v.ID] = v
+	}
+	podium, tower, valley := byID["podium"], byID["tower"], byID["valley"]
+	// Podium and tower share the parent outline's reference grade, so tower.Base == podium.Top.
+	if math.Abs(tower.Height.Base-podium.Height.Top) > 1e-6 {
+		t.Fatalf("multi-part gap on slope: podium.Top=%g tower.Base=%g", podium.Height.Top, tower.Height.Base)
+	}
+	// Downhill corner of podium at (40, 20) has grade ~ 4 + 1 = 5.0m (terrain mesh at 4.9m);
+	// podium.Base must sit below the terrain mesh at every footprint vertex (no floating walls).
+	for _, corner := range podium.Footprint {
+		meshZ := s.GroundElevation(corner.X, corner.Y) - terrainSurfaceBias
+		if podium.Height.Base > meshZ+1e-6 {
+			t.Fatalf("podium floats above terrain at (%g,%g): base=%g terrainMesh=%g", corner.X, corner.Y, podium.Height.Base, meshZ)
+		}
+	}
+	// Valley building sits below datum (negative local Z) with positive extrusion height.
+	if valley.Height.Base >= -5.0 || valley.Height.Top <= valley.Height.Base {
+		t.Fatalf("expected negative local elevation in valley, got %+v", valley.Height)
+	}
+	// Road across the hill must be subdivided and follow the slope.
+	if len(s.Roads) < 4 || s.Roads[0][0].Z >= s.Roads[len(s.Roads)-1][1].Z {
+		t.Fatalf("expected subdivided uphill road segments, got %d segments", len(s.Roads))
+	}
+}

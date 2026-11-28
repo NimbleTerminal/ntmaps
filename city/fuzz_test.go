@@ -71,13 +71,38 @@ func FuzzDecodeBuild(f *testing.F) {
 			return // over a scene budget
 		}
 		checkScene(t, s)
+
+		sTerrain, err := BuildWithOptions(d, DefaultHeightPolicy(), BuildOptions{
+			TerrainGrid: 4,
+			Elevation: func(c Coordinate) (float64, bool) {
+				return 50.0 + c.Lat*2000.0 - c.Lon*1500.0, true
+			},
+		})
+		if err == nil {
+			checkScene(t, sTerrain)
+		}
 	})
 }
 
 func checkScene(t *testing.T, s Scene) {
+	if s.HasTerrain() {
+		if len(s.Terrain.Indices)%3 != 0 {
+			t.Fatalf("terrain has %d indices", len(s.Terrain.Indices))
+		}
+		for _, k := range s.Terrain.Indices {
+			if int(k) >= len(s.Terrain.Vertices) {
+				t.Fatalf("terrain indexes vertex %d of %d", k, len(s.Terrain.Vertices))
+			}
+		}
+		for _, vert := range s.Terrain.Vertices {
+			if !finiteVec(vert.Position) || !finiteVec(vert.Normal) {
+				t.Fatalf("terrain has nonfinite vertex %+v", vert)
+			}
+		}
+	}
 	for _, v := range s.Buildings {
 		h := v.Height
-		if !finite(h.Top) || !finite(h.Base) || h.Base < 0 || h.Base >= h.Top {
+		if !finite(h.Top) || !finite(h.Base) || (!s.HasTerrain() && h.Base < 0) || h.Base >= h.Top {
 			t.Fatalf("building %s has height %+v", v.ID, h)
 		}
 		m := v.Mesh

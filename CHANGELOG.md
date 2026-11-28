@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Add 3D terrain heightfields, building foundation grounding, and raster DEM
+  sampling (`city.ElevationFunc`, `BuildOptions.Elevation`,
+  `BuildOptions.TerrainGrid`, `Scene.Terrain`, `Scene.Datum`,
+  `Scene.GroundElevation`, `tile.Terrarium()`, `tile.DEMEncoding`,
+  `tile.LoadDEM`, `tile.DEMGrid.Sample`, and `tile.Provider.Token` for HTTPS
+  Bearer XYZ endpoints): subdivide `Scene.Ground` into an `N×N` terrain mesh
+  with draped map/orthoimagery UVs and directional relief shading, seat
+  buildings onto sloped ground, drape roads and OBJ exports onto hills, and add
+  `-dem` / `-dem-encoding` / `-terrain-grid` flags to `cityview3d` plus `-dem`
+  and live `T` terrain toggling to `explorer`.
 - Support `multipolygon` (`outer`/`inner` courtyard holes and multi-way stitched
   rings) and `type=building` relations in `city.Decode` and `city.Build`, accept
   OSM Map API v0.6 `minlat`/`minlon`/`maxlat`/`maxlon` `Bounds` JSON alongside

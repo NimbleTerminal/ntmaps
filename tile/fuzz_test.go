@@ -168,3 +168,38 @@ func checkPrintableLine(t *testing.T, s string) {
 		}
 	}
 }
+
+// FuzzDEMDecodeAndSample feeds arbitrary pixel bytes and coordinates into
+// DecodeDEMPixel and DEMGrid.Sample, ensuring valid samples are always finite
+// and within terrestrial bounds.
+func FuzzDEMDecodeAndSample(f *testing.F) {
+	f.Add([]byte{128, 0, 0, 255, 1, 134, 160, 255, 0, 0, 0, 0, 255, 255, 255, 255}, 41.0465, -73.5418, uint8(0))
+	f.Add([]byte{0, 0, 0, 255}, math.NaN(), math.Inf(1), uint8(1))
+	f.Fuzz(func(t *testing.T, pix []byte, lat, lng float64, mode uint8) {
+		enc := DEMTerrarium
+		if mode%2 == 1 {
+			enc = DEMMapbox
+		}
+		img := image.NewNRGBA(image.Rect(0, 0, 4, 4))
+		copy(img.Pix, pix)
+		heights := make([]float32, 16)
+		for i := range heights {
+			heights[i] = float32(math.NaN())
+		}
+		decodeDEMTileInto(heights, 4, 0, 0, 4, img, enc)
+		g := &DEMGrid{
+			Zoom:     4,
+			TileSize: 4,
+			OriginX:  0,
+			OriginY:  0,
+			Width:    4,
+			Height:   4,
+			heights:  heights,
+		}
+		if m, ok := g.Sample(lat, lng); ok {
+			if math.IsNaN(m) || math.IsInf(m, 0) || m < minPlausibleElevation || m > maxPlausibleElevation {
+				t.Fatalf("invalid DEM sample %g for (%g, %g)", m, lat, lng)
+			}
+		}
+	})
+}

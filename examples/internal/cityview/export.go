@@ -39,11 +39,26 @@ func WriteOBJ(w io.Writer, d city.Dataset, scene city.Scene) error {
 	}
 
 	fmt.Fprintln(out, "o ground")
-	var ground [4]int
-	for i, p := range scene.Ground {
-		ground[i] = vertex(p, groundColor)
+	if scene.HasTerrain() {
+		tm := scene.Terrain
+		corners := make([]int, len(tm.Vertices))
+		for i, v := range tm.Vertices {
+			corners[i] = vertex(v.Position, groundColor)
+		}
+		for i := 0; i+2 < len(tm.Indices); i += 3 {
+			a, b, c := corners[tm.Indices[i]], corners[tm.Indices[i+1]], corners[tm.Indices[i+2]]
+			if a == b || b == c || a == c {
+				continue
+			}
+			fmt.Fprintf(out, "f %d %d %d\n", a, b, c)
+		}
+	} else {
+		var ground [4]int
+		for i, p := range scene.Ground {
+			ground[i] = vertex(p, groundColor)
+		}
+		fmt.Fprintf(out, "f %d %d %d %d\n", ground[0], ground[1], ground[2], ground[3])
 	}
-	fmt.Fprintf(out, "f %d %d %d %d\n", ground[0], ground[1], ground[2], ground[3])
 
 	for _, building := range scene.Buildings {
 		fmt.Fprintf(out, "o building %s\n", oneLine(building.ID))

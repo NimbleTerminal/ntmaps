@@ -88,6 +88,15 @@ parts take precedence over containing outlines. Roofs remain flat. When
 boundary-straddling buildings extend outside `Bounds`, `Scene.Ground` expands
 around them with a 14-meter apron.
 
+When `BuildOptions.Elevation` (`ElevationFunc`) is supplied, `BuildWithOptions`
+subdivides `Scene.Ground` into a `TerrainGrid × TerrainGrid` heightfield mesh
+(`Scene.Terrain`, default `32`, max `256`) with smooth central-difference
+normals, offsets local `Z` relative to `Scene.Datum` at `Projection.Origin` so
+the neighborhood center stays near `Z = 0`, drapes `Scene.Roads` and `Way`
+endpoints onto `Scene.GroundElevation(x, y)`, and seats ground-level buildings
+onto local terrain elevation (tucking downhill foundations below sloped cells
+and sharing a common vertical datum across multi-part building outlines).
+
 `PolygonContains` includes polygon boundaries. `Scene.InsideBuilding` tests
 footprint containment (excluding open interior `Volume.Holes` courtyards) and
 Euclidean wall clearance in XY against both outer and inner walls, ignoring Z
@@ -134,7 +143,7 @@ the building triangle budget.
 Ways and stitched relation rings are limited to 512 source points. Outer and
 inner building rings must be closed and simple. Missing nodes, malformed ways,
 and incomplete or self-intersecting building relations are recorded through
-skipped counts or `Scene.Issues`. Terrain, non-flat roof forms, and nested
+skipped counts or `Scene.Issues`. Non-flat roof forms and nested
 island-in-courtyard (`outer` inside `inner`) multipolygons are not implemented.
 
 Scenes are caller-owned; treat them as immutable when shared with a renderer.

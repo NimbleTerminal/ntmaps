@@ -109,3 +109,41 @@ func TestWriteOBJWindingMatchesNormals(t *testing.T) {
 		}
 	}
 }
+
+func TestWriteOBJExportsSubdividedTerrainMesh(t *testing.T) {
+	d, err := Bundled()
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj := city.Projection{Origin: d.Bounds.Center()}
+	scene, err := city.BuildWithOptions(d, city.DefaultHeightPolicy(), city.BuildOptions{
+		TerrainGrid: 8,
+		Elevation: func(c city.Coordinate) (float64, bool) {
+			x, y := proj.Project(c)
+			return 15.0 + 0.05*x - 0.04*y, true
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := WriteOBJ(&buf, d, scene); err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := nt3dmesh.DecodeOBJ(buf.Bytes(), nil)
+	if err != nil || len(decoded.Warnings) > 0 {
+		t.Fatalf("DecodeOBJ terrain: err=%v warnings=%v", err, decoded.Warnings)
+	}
+	foundTerrain := false
+	for _, o := range decoded.Objects {
+		if o.Name == "ground" {
+			foundTerrain = true
+			if len(o.Geometry.Indices) != 6*8*8 {
+				t.Fatalf("expected %d terrain indices, got %d", 6*8*8, len(o.Geometry.Indices))
+			}
+		}
+	}
+	if !foundTerrain {
+		t.Fatal("missing ground object in terrain OBJ export")
+	}
+}

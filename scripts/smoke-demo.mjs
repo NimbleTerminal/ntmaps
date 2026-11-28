@@ -80,8 +80,8 @@ try {
     bubbletea_write('R');
     await expectOutput('Could not load'); // explicit refresh with live loading disabled
   } else if (demo === 'tiles3dview') {
-    bubbletea_resize(100, 30);
     bubbletea_write(']');
+    bubbletea_resize(100, 31);
     await expectOutput('SSE ≤ 32');
     bubbletea_write('w');
   } else {

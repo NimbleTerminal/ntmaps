@@ -32,7 +32,7 @@ func New(d city.Dataset, scene city.Scene, mode chart.RenderMode, medium picture
 	}
 	c := chart.New(90, 28, chart.WithRenderMode(mode), chart.WithTerminalSession(session), chart.WithKittyMedium(medium), chart.WithAutoRotate(false), chart.WithBackground(cityBackground()), chart.WithAxes(chart.Axes{X: chart.Axis{Hidden: true}, Y: chart.Axis{Hidden: true}, Z: chart.Axis{Hidden: true}}))
 	c.SetColorLegendVisible(false)
-	c.SetSeries(groundSeries{ground: scene.Ground})
+	c.SetSeries(groundSeries{scene: scene})
 	c.SetSeries(citySeries{geometry(scene, true, ColorsArchitectural)})
 	c.SetCamera(initialCamera(scene))
 	if err := c.Err(); err != nil {
@@ -108,16 +108,26 @@ func (m *Model) View() tea.View {
 		renderer += " (requested " + m.Chart.RequestedRenderMode().String() + ")"
 	}
 	s := m.Scene.Stats
+	hasTerrain := m.Scene.HasTerrain()
 	groundDesc := "flat ground"
+	if hasTerrain {
+		groundDesc = fmt.Sprintf("3D terrain (%+.0fm)", m.Scene.Datum)
+	}
 	controls := "arrows look · WASD move · E/F rise/lower · +/- zoom · p colors · 0 reset · t renderer · g graphics · q quit"
 	credit := "© OpenStreetMap contributors · ODbL · experimental city viewer"
 	if m.drape != nil {
 		controls = "arrows look · WASD move · E/F rise/lower · +/- zoom · m ground · p colors · 0 reset · t renderer · g graphics · q quit"
 		if m.showGround {
-			groundDesc = fmt.Sprintf("%s z%d ground", m.drape.Label, m.drape.Zoom)
+			if hasTerrain {
+				groundDesc = fmt.Sprintf("%s z%d + terrain", m.drape.Label, m.drape.Zoom)
+			} else {
+				groundDesc = fmt.Sprintf("%s z%d ground", m.drape.Label, m.drape.Zoom)
+			}
 			if m.drape.Attribution != "" && !strings.Contains(strings.ToLower(m.drape.Attribution), "openstreetmap") {
 				credit = "© OpenStreetMap contributors (ODbL) · " + m.drape.Attribution
 			}
+		} else if hasTerrain {
+			groundDesc = "3D terrain (m drapes)"
 		} else {
 			groundDesc = "flat ground (m drapes)"
 		}
@@ -148,6 +158,21 @@ func (m *Model) SetScene(d city.Dataset, s city.Scene) tea.Cmd {
 	m.Scene, m.Bounds, m.Label, m.Skipped = s, SceneGroundBounds(s, d.Bounds), d.Name, d.SkippedWays+d.SkippedRelations+len(s.Issues)
 	m.drape, m.showGround = nil, false
 	return tea.Batch(m.syncSeries(), m.Chart.SetCamera(initialCamera(s)))
+}
+
+// ReplaceScene swaps a rebuilt scene (for example toggling flat vs. 3D DEM
+// terrain for the same neighborhood) while preserving the active ground drape
+// and camera orientation/focus.
+func (m *Model) ReplaceScene(d city.Dataset, s city.Scene) tea.Cmd {
+	focus := m.Center()
+	cam := m.Chart.Camera()
+	m.Scene, m.Bounds, m.Label, m.Skipped = s, SceneGroundBounds(s, d.Bounds), d.Name, d.SkippedWays+d.SkippedRelations+len(s.Issues)
+	x, y := s.Projection.Project(focus)
+	norm := s.Normalize(city.Vec3{X: x, Y: y, Z: s.GroundElevation(x, y)})
+	cam.Target.X = float32(norm.X)
+	cam.Target.Y = float32(norm.Y)
+	cam.Target.Z = float32(norm.Z + .12)
+	return tea.Batch(m.syncSeries(), m.Chart.SetCamera(cam))
 }
 
 // ToggleColorMode switches between architectural facade tones and height-provenance colors.
@@ -191,7 +216,7 @@ func (m *Model) syncSeries() tea.Cmd {
 		active = m.drape
 	}
 	return tea.Batch(
-		m.Chart.SetSeries(groundSeries{ground: m.Scene.Ground, drape: active}),
+		m.Chart.SetSeries(groundSeries{scene: m.Scene, drape: active}),
 		m.Chart.SetSeries(citySeries{geometry(m.Scene, active == nil, m.colorMode)}),
 	)
 }

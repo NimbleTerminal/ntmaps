@@ -84,6 +84,9 @@ func run() error {
 	wmtsURL := flag.String("wmts", "", "drape ground tiles from a WMTS GetCapabilities URL or RESTful {TileMatrix}/{TileRow}/{TileCol} template")
 	wmtsLayer := flag.String("wmts-layer", "", "optional WMTS layer identifier when -wmts points to GetCapabilities")
 	ogcURL := flag.String("ogc-tiles", "", "drape ground tiles from an OGC API - Tiles TileSet/TileSets JSON URL or template")
+	demSpec := flag.String("dem", "", "drape 3D terrain from a DEM source: none, terrarium, ntcloud, auto, a local .pmtiles file, or a tile/WMTS/OGC URL")
+	demEncoding := flag.String("dem-encoding", "", "DEM pixel encoding: terrarium or mapbox (default auto/terrarium)")
+	terrainGrid := flag.Int("terrain-grid", 32, "terrain mesh subdivisions per side when -dem is set (1..256)")
 	renderer := flag.String("renderer", "gpu", "renderer: gpu or software")
 	mediumFlag := flag.String("medium", "direct", "Kitty transport: direct or shm")
 	snapshot := flag.String("snapshot", "", "save a 1280x720 PNG and exit without opening a terminal")
@@ -134,6 +137,22 @@ func run() error {
 	}
 	if len(scene.Buildings) == 0 {
 		return fmt.Errorf("no supported building footprints in this source")
+	}
+	demSrc, demEnc, closeDEM, err := cityview.OpenDEMSource(*demSpec, *demEncoding, *geoURL)
+	if err != nil {
+		return err
+	}
+	defer closeDEM()
+	if demSrc != nil {
+		if *terrainGrid < 1 || *terrainGrid > 256 {
+			return fmt.Errorf("terrain-grid must be between 1 and 256")
+		}
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+		scene, err = cityview.BuildTerrainScene(ctx, d, scene, demSrc, demEnc, nil, *terrainGrid)
+		cancel()
+		if err != nil {
+			return fmt.Errorf("terrain DEM: %w", err)
+		}
 	}
 	if *export != "" {
 		f, err := os.Create(*export)

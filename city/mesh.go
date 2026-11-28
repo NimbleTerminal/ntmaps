@@ -29,18 +29,21 @@ type Volume struct {
 type Issue struct{ ID, Reason string }
 type Stats struct{ Recorded, Levels, Default, Superseded int }
 type Scene struct {
-	Projection Projection
-	Ground     [4]Vec3
-	Buildings  []Volume
-	Roads      [][]Vec3 // All clipped highway segments, for rendering.
-	Driveable  []Way
-	Footways   []Way
-	Sidewalks  []Way
-	Plazas     []Way
-	Crosswalks []Way
-	Issues     []Issue
-	Stats      Stats
-	Min, Max   Vec3
+	Projection  Projection
+	Datum       float64 // Elevation in meters at Projection.Origin subtracted from local Z (0 when flat).
+	Ground      [4]Vec3
+	Terrain     Mesh // Subdivided (TerrainGrid+1)^2 terrain mesh when Elevation succeeds; empty when flat.
+	TerrainGrid int  // Number of terrain cells per axis; 0 when flat.
+	Buildings   []Volume
+	Roads       [][]Vec3 // All clipped highway segments, for rendering.
+	Driveable   []Way
+	Footways    []Way
+	Sidewalks   []Way
+	Plazas      []Way
+	Crosswalks  []Way
+	Issues      []Issue
+	Stats       Stats
+	Min, Max    Vec3
 }
 
 func (s Scene) Scale() float64 {
@@ -62,14 +65,19 @@ func Build(d Dataset, policy HeightPolicy) (Scene, error) {
 // BuildOptions budgets input ways and emitted building geometry. Zero fields
 // select defaults; negative or nonfinite values are invalid. MaxHeight clamps
 // resolved heights in meters. SynthesizeSidewalks adds approximate parallel paths.
+// When Elevation is non-nil, BuildWithOptions subdivides the ground into a
+// TerrainGrid × TerrainGrid heightfield mesh (default 32, max 256), drapes
+// roads onto the terrain, and seats buildings onto local ground elevation.
 type BuildOptions struct {
 	MaxBuildings, MaxRoads, MaxTriangles int
 	MaxHeight                            float64
 	SynthesizeSidewalks                  bool
+	Elevation                            ElevationFunc
+	TerrainGrid                          int
 }
 
 func (o BuildOptions) defaults() (BuildOptions, error) {
-	if o.MaxBuildings < 0 || o.MaxRoads < 0 || o.MaxTriangles < 0 || !finite(o.MaxHeight) || o.MaxHeight < 0 {
+	if o.MaxBuildings < 0 || o.MaxRoads < 0 || o.MaxTriangles < 0 || !finite(o.MaxHeight) || o.MaxHeight < 0 || o.TerrainGrid < 0 || o.TerrainGrid > maxTerrainGrid {
 		return o, fmt.Errorf("city: invalid build limits")
 	}
 	if o.MaxBuildings == 0 {
@@ -83,6 +91,9 @@ func (o BuildOptions) defaults() (BuildOptions, error) {
 	}
 	if o.MaxHeight == 0 {
 		o.MaxHeight = 1000
+	}
+	if o.TerrainGrid == 0 {
+		o.TerrainGrid = defaultTerrainGrid
 	}
 	return o, nil
 }
@@ -108,8 +119,6 @@ func BuildWithOptions(d Dataset, policy HeightPolicy, options BuildOptions) (Sce
 	}
 	west, south := s.Projection.Project(Coordinate{d.Bounds.South, d.Bounds.West})
 	east, north := s.Projection.Project(Coordinate{d.Bounds.North, d.Bounds.East})
-	s.Ground = [4]Vec3{{west, south, -.1}, {east, south, -.1}, {east, north, -.1}, {west, north, -.1}}
-	s.Min, s.Max = Vec3{west, south, -.1}, Vec3{east, north, 0}
 	rings := make([][]Vec3, len(d.Buildings))
 	holes := make([][][]Vec3, len(d.Buildings))
 	for i, b := range d.Buildings {
@@ -128,36 +137,52 @@ func BuildWithOptions(d Dataset, policy HeightPolicy, options BuildOptions) (Sce
 		}
 		rings[i] = ring
 	}
-	triangles := 0
+
+	superseded := make([]bool, len(d.Buildings))
+	parentOutline := make([]int, len(d.Buildings))
+	for i := range parentOutline {
+		parentOutline[i] = -1
+	}
+	for i, b := range d.Buildings {
+		if b.Part || rings[i] == nil {
+			continue
+		}
+		ring, bHoles := rings[i], holes[i]
+		for j, part := range d.Buildings {
+			if !part.Part || rings[j] == nil {
+				continue
+			}
+			inside := true
+			for _, p := range rings[j] {
+				if !containsWithHoles(ring, bHoles, p) {
+					inside = false
+					break
+				}
+			}
+			if inside {
+				superseded[i] = true
+				if parentOutline[j] < 0 {
+					parentOutline[j] = i
+				}
+			}
+		}
+	}
+
+	roofPolys := make([][]Vec3, len(d.Buildings))
+	roofIndices := make([][]uint32, len(d.Buildings))
+	footMinX, footMinY := west, south
+	footMaxX, footMaxY := east, north
+	validBuildings := 0
 	for i, b := range d.Buildings {
 		ring := rings[i]
 		if ring == nil {
 			continue
 		}
-		bHoles := holes[i]
-		if !b.Part {
-			hasParts := false
-			for j, part := range d.Buildings {
-				if !part.Part || rings[j] == nil {
-					continue
-				}
-				inside := true
-				for _, p := range rings[j] {
-					if !containsWithHoles(ring, bHoles, p) {
-						inside = false
-						break
-					}
-				}
-				if inside {
-					hasParts = true
-					break
-				}
-			}
-			if hasParts {
-				s.Stats.Superseded++
-				continue
-			}
+		if superseded[i] {
+			s.Stats.Superseded++
+			continue
 		}
+		bHoles := holes[i]
 		roofPoly := ring
 		if len(bHoles) > 0 {
 			var err error
@@ -172,10 +197,81 @@ func BuildWithOptions(d Dataset, policy HeightPolicy, options BuildOptions) (Sce
 			s.Issues = append(s.Issues, Issue{b.ID, err.Error()})
 			continue
 		}
+		roofPolys[i] = roofPoly
+		roofIndices[i] = indices
+		validBuildings++
+		for _, p := range ring {
+			footMinX = min(footMinX, p.X)
+			footMinY = min(footMinY, p.Y)
+			footMaxX = max(footMaxX, p.X)
+			footMaxY = max(footMaxY, p.Y)
+		}
+	}
+
+	groundMinX, groundMinY := west, south
+	groundMaxX, groundMaxY := east, north
+	// Expand the ground plane whenever complete building footprints straddle
+	// the neighborhood boundary so border buildings sit on ground rather than void.
+	if validBuildings > 0 && (footMinX < west || footMaxX > east || footMinY < south || footMaxY > north) {
+		const apron = 14.0
+		groundMinX = min(west, footMinX-apron)
+		groundMinY = min(south, footMinY-apron)
+		groundMaxX = max(east, footMaxX+apron)
+		groundMaxY = max(north, footMaxY+apron)
+	}
+
+	s.Ground = [4]Vec3{
+		{groundMinX, groundMinY, -terrainSurfaceBias},
+		{groundMaxX, groundMinY, -terrainSurfaceBias},
+		{groundMaxX, groundMaxY, -terrainSurfaceBias},
+		{groundMinX, groundMaxY, -terrainSurfaceBias},
+	}
+	s.Min, s.Max = Vec3{groundMinX, groundMinY, -terrainSurfaceBias}, Vec3{groundMaxX, groundMaxY, 0}
+
+	if options.Elevation != nil {
+		if datum, terrain, ok := buildTerrain(s.Projection, groundMinX, groundMinY, groundMaxX, groundMaxY, options.TerrainGrid, options.Elevation); ok {
+			s.Datum = datum
+			s.Terrain = terrain
+			s.TerrainGrid = options.TerrainGrid
+			stride := options.TerrainGrid + 1
+			s.Ground = [4]Vec3{
+				terrain.Vertices[0].Position,
+				terrain.Vertices[options.TerrainGrid].Position,
+				terrain.Vertices[options.TerrainGrid*stride+options.TerrainGrid].Position,
+				terrain.Vertices[options.TerrainGrid*stride].Position,
+			}
+			first := terrain.Vertices[0].Position
+			s.Min, s.Max = first, Vec3{first.X, first.Y, first.Z + terrainSurfaceBias}
+			for _, v := range terrain.Vertices {
+				p := v.Position
+				s.Min = Vec3{min(s.Min.X, p.X), min(s.Min.Y, p.Y), min(s.Min.Z, p.Z)}
+				s.Max = Vec3{max(s.Max.X, p.X), max(s.Max.Y, p.Y), max(s.Max.Z, p.Z+terrainSurfaceBias)}
+			}
+		} else {
+			s.Issues = append(s.Issues, Issue{"terrain", "no valid elevation samples"})
+		}
+	}
+
+	triangles := 0
+	for i, b := range d.Buildings {
+		roofPoly, indices := roofPolys[i], roofIndices[i]
+		if roofPoly == nil {
+			continue
+		}
+		ring, bHoles := rings[i], holes[i]
 		h := policy.Resolve(b.Tags)
 		h.Top = min(h.Top, options.MaxHeight)
 		if h.Base >= h.Top {
 			h.Base = 0
+		}
+		if s.HasTerrain() {
+			minG, maxG, centroidG := s.footprintGrades(ring, bHoles)
+			refG := centroidG
+			if parent := parentOutline[i]; parent >= 0 && rings[parent] != nil {
+				pc := ringCentroid(rings[parent])
+				refG = s.GroundElevation(pc.X, pc.Y)
+			}
+			h = groundBuildingHeight(h, minG, maxG, refG)
 		}
 		c := color.RGBA{151, 161, 172, 255}
 		switch h.Source {
@@ -212,21 +308,6 @@ func BuildWithOptions(d Dataset, policy HeightPolicy, options BuildOptions) (Sce
 		}
 		s.Buildings = append(s.Buildings, Volume{ID: b.ID, Name: b.Tags["name"], Tags: maps.Clone(b.Tags), Footprint: ring, Holes: bHoles, Min: lo, Max: hi, Height: h, Mesh: mesh})
 	}
-	// Expand the ground plane whenever complete building footprints straddle
-	// the neighborhood boundary so border buildings sit on ground rather than void.
-	if len(s.Buildings) > 0 && (s.Min.X < west || s.Max.X > east || s.Min.Y < south || s.Max.Y > north) {
-		const apron = 14.0
-		s.Min.X = min(west, s.Min.X-apron)
-		s.Min.Y = min(south, s.Min.Y-apron)
-		s.Max.X = max(east, s.Max.X+apron)
-		s.Max.Y = max(north, s.Max.Y+apron)
-		s.Ground = [4]Vec3{
-			{s.Min.X, s.Min.Y, -.1},
-			{s.Max.X, s.Min.Y, -.1},
-			{s.Max.X, s.Max.Y, -.1},
-			{s.Min.X, s.Max.Y, -.1},
-		}
-	}
 	for _, road := range d.Roads {
 		if len(road.Points) > 512 {
 			return Scene{}, fmt.Errorf("city: road exceeds 512 points")
@@ -242,7 +323,20 @@ func BuildWithOptions(d Dataset, policy HeightPolicy, options BuildOptions) (Sce
 				if a == b {
 					continue
 				}
-				s.Roads = append(s.Roads, []Vec3{a, b})
+				if s.HasTerrain() {
+					segs := s.drapeRoadSegment(a, b)
+					for _, seg := range segs {
+						for _, p := range seg {
+							s.Min.Z = min(s.Min.Z, p.Z)
+							s.Max.Z = max(s.Max.Z, p.Z)
+						}
+					}
+					s.Roads = append(s.Roads, segs...)
+					a.Z = s.GroundElevation(a.X, a.Y)
+					b.Z = s.GroundElevation(b.X, b.Y)
+				} else {
+					s.Roads = append(s.Roads, []Vec3{a, b})
+				}
 				ids := []int64{0, 0}
 				if len(road.NodeIDs) == len(road.Points) {
 					if math.Hypot(a.X-ax, a.Y-ay) < 1e-8 {
