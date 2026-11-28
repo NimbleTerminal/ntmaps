@@ -415,4 +415,100 @@ func TestOGCTilesDiscoveryAndFetching(t *testing.T) {
 	if !errors.Is(err, ErrUnsupportedFormat) {
 		t.Fatalf("expected vector tileset rejection, got %v", err)
 	}
+
+	// Collection with top-level links (such as rel="self") must still inspect inline tilesets entries.
+	colSrc, err := ParseOGCTileSet(strings.NewReader(`{
+		"links": [
+			{"rel": "self", "href": "https://geo.example/collections/ortho/tiles", "type": "application/json"}
+		],
+		"tilesets": [
+			{
+				"title": "Inline Ortho",
+				"dataType": "map",
+				"crs": "http://www.opengis.net/def/crs/EPSG/0/3857",
+				"links": [
+					{"rel": "item", "href": "https://geo.example/tiles/{tileMatrix}/{tileRow}/{tileCol}.png", "type": "image/png", "templated": true}
+				]
+			}
+		]
+	}`), OGCTilesOptions{})
+	if err != nil || !colSrc.Valid() {
+		t.Fatalf("ParseOGCTileSet skipped tilesets when collection had top-level links: src=%+v err=%v", colSrc, err)
+	}
+}
+
+func TestWMTSAndOGCTilesCacheIdentityDistinguishesEndpointsAndParameters(t *testing.T) {
+	redBytes := pngBytes(t, color.RGBA{R: 210, G: 20, B: 20, A: 255})
+	greenBytes := pngBytes(t, color.RGBA{R: 20, G: 220, B: 20, A: 255})
+	var hitsA, hitsB atomic.Int32
+
+	srvA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hitsA.Add(1)
+		_, _ = w.Write(redBytes)
+	}))
+	defer srvA.Close()
+
+	srvB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hitsB.Add(1)
+		_, _ = w.Write(greenBytes)
+	}))
+	defer srvB.Close()
+
+	ctx := context.Background()
+	loader := NewLoader(Options{Dir: t.TempDir(), MemoryCap: 64})
+	id := ID{Z: 2, X: 1, Y: 1}
+
+	wmtsA := WMTS{URL: srvA.URL + "/wmts/{Style}/{Time}/{TileMatrix}/{TileRow}/{TileCol}.png", Layer: "ortho", Style: "default", Dimensions: map[string]string{"Time": "2023"}}
+	wmtsB := WMTS{URL: srvB.URL + "/wmts/{Style}/{Time}/{TileMatrix}/{TileRow}/{TileCol}.png", Layer: "ortho", Style: "default", Dimensions: map[string]string{"Time": "2023"}}
+
+	imgA, err := loader.Fetch(ctx, wmtsA, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	imgB, err := loader.Fetch(ctx, wmtsB, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hitsA.Load() != 1 || hitsB.Load() != 1 {
+		t.Fatalf("distinct WMTS endpoints shared cache: hitsA=%d hitsB=%d", hitsA.Load(), hitsB.Load())
+	}
+	rA, _, _, _ := imgA.At(0, 0).RGBA()
+	_, gB, _, _ := imgB.At(0, 0).RGBA()
+	if rA>>8 != 210 || gB>>8 != 220 {
+		t.Fatalf("unexpected cached pixels: rA=%d gB=%d", rA>>8, gB>>8)
+	}
+
+	// Changing Layer, Style, or Dimensions on the same endpoint must also produce distinct cache keys.
+	wmtsLayer2 := wmtsA
+	wmtsLayer2.Layer = "hillshade"
+	wmtsStyle2 := wmtsA
+	wmtsStyle2.Style = "night"
+	wmtsDim2 := wmtsA
+	wmtsDim2.Dimensions = map[string]string{"Time": "2024"}
+	for _, variant := range []WMTS{wmtsLayer2, wmtsStyle2, wmtsDim2} {
+		if variant.Info().Name == wmtsA.Info().Name {
+			t.Fatalf("variant %+v collided with base cache key %q", variant, wmtsA.Info().Name)
+		}
+		if _, err := loader.Fetch(ctx, variant, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if hitsA.Load() != 4 {
+		t.Fatalf("expected 4 distinct fetches on srvA across layer/style/dim variants, got %d", hitsA.Load())
+	}
+
+	// Distinct OGC API - Tiles endpoints must also have distinct cache keys.
+	ogcA := OGCTiles{URL: srvA.URL + "/ogc/{tileMatrix}/{tileRow}/{tileCol}.png"}
+	ogcB := OGCTiles{URL: srvB.URL + "/ogc/{tileMatrix}/{tileRow}/{tileCol}.png"}
+	if _, err := loader.Fetch(ctx, ogcA, id); err != nil {
+		t.Fatal(err)
+	}
+	ogcImgB, err := loader.Fetch(ctx, ogcB, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, ogcGB, _, _ := ogcImgB.At(0, 0).RGBA()
+	if hitsA.Load() != 5 || hitsB.Load() != 2 || ogcGB>>8 != 220 {
+		t.Fatalf("distinct OGC endpoints shared cache: hitsA=%d hitsB=%d gB=%d", hitsA.Load(), hitsB.Load(), ogcGB>>8)
+	}
 }

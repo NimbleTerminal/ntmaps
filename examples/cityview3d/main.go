@@ -32,7 +32,20 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-func loadVectorPMTiles(spec string, bounds city.Bounds, explicitBounds bool, radius float64) (city.Dataset, error) {
+func resolveFlagOverrides(visitedNames ...string) (explicitCenter, explicitBounds bool) {
+	for _, name := range visitedNames {
+		switch name {
+		case "lat", "lon":
+			explicitCenter = true
+			explicitBounds = true
+		case "radius":
+			explicitBounds = true
+		}
+	}
+	return explicitCenter, explicitBounds
+}
+
+func loadVectorPMTiles(spec string, bounds city.Bounds, explicitCenter bool, radius float64) (city.Dataset, error) {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
 	var raw *pmtiles.RawArchive
@@ -48,14 +61,15 @@ func loadVectorPMTiles(spec string, bounds city.Bounds, explicitBounds bool, rad
 	}
 	defer raw.Close()
 
-	if !explicitBounds {
+	if !explicitCenter {
 		h := raw.Header()
+		hasExtent := h.CenterLat != 0 || h.CenterLon != 0 || h.MinLat != 0 || h.MaxLat != 0 || h.MinLon != 0 || h.MaxLon != 0
 		cLat, cLon := h.CenterLat, h.CenterLon
 		if cLat == 0 && cLon == 0 && (h.MinLat != 0 || h.MaxLat != 0 || h.MinLon != 0 || h.MaxLon != 0) {
 			cLat = 0.5 * (h.MinLat + h.MaxLat)
 			cLon = 0.5 * (h.MinLon + h.MaxLon)
 		}
-		if c := (city.Coordinate{Lat: cLat, Lon: cLon}); c.Valid() && (cLat != 0 || cLon != 0) {
+		if c := (city.Coordinate{Lat: cLat, Lon: cLon}); hasExtent && c.Valid() {
 			if autoBounds, bErr := city.Around(c, radius); bErr == nil {
 				bounds = autoBounds
 			}
@@ -138,12 +152,11 @@ func run() error {
 	exportGLB := flag.String("export-glb", "", "write the built scene as a binary glTF 2.0 (.glb) file and exit without opening a terminal")
 	export3DTiles := flag.String("export-3dtiles", "", "bake the built scene into a multi-LOD OGC 3D Tiles 1.1 directory and exit without opening a terminal")
 	flag.Parse()
-	explicitBounds := false
+	var visited []string
 	flag.Visit(func(f *flag.Flag) {
-		if f.Name == "lat" || f.Name == "lon" || f.Name == "radius" {
-			explicitBounds = true
-		}
+		visited = append(visited, f.Name)
 	})
+	explicitCenter, explicitBounds := resolveFlagOverrides(visited...)
 	sources := 0
 	if *live {
 		sources++
@@ -181,7 +194,7 @@ func run() error {
 	}
 	var d city.Dataset
 	if *vectorPMTiles != "" {
-		d, err = loadVectorPMTiles(*vectorPMTiles, bounds, explicitBounds, *radius)
+		d, err = loadVectorPMTiles(*vectorPMTiles, bounds, explicitCenter, *radius)
 	} else {
 		d, err = load(*file, *live, *stamford, *heidelberg, bounds, explicitBounds, demorun.NeighborhoodClient(*geoURL))
 	}
@@ -334,7 +347,6 @@ func openGroundSource(style, archivePath, wmtsURL, wmtsLayer, ogcURL string) (ti
 	case wmtsURL != "":
 		token := demorun.GeoTokenFor(wmtsURL)
 		direct := tile.WMTS{
-			Name:      "wmts",
 			URL:       wmtsURL,
 			Layer:     wmtsLayer,
 			Token:     token,
@@ -357,7 +369,6 @@ func openGroundSource(style, archivePath, wmtsURL, wmtsLayer, ogcURL string) (ti
 	case ogcURL != "":
 		token := demorun.GeoTokenFor(ogcURL)
 		direct := tile.OGCTiles{
-			Name:      "ogc-tiles",
 			URL:       ogcURL,
 			Token:     token,
 			UserAgent: demorun.UserAgent,

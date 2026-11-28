@@ -15,6 +15,15 @@ import (
 	"nimbleterminal.dev/ntmaps/tile"
 )
 
+// VectorLayer describes one MVT layer in PMTiles v3 (§5) / TileJSON metadata.
+type VectorLayer struct {
+	ID          string            `json:"id"`
+	Fields      map[string]string `json:"fields"`
+	Description string            `json:"description,omitempty"`
+	MinZoom     *int              `json:"minzoom,omitempty"`
+	MaxZoom     *int              `json:"maxzoom,omitempty"`
+}
+
 // WriteOptions describes the archive Write produces.
 type WriteOptions struct {
 	// Name and Attribution go into the metadata document; Attribution is
@@ -26,6 +35,11 @@ type WriteOptions struct {
 
 	// TileCompression is CompressionNone (default when zero) or CompressionGzip.
 	TileCompression uint8
+
+	// VectorLayers supplies explicit vector_layers metadata when TileType is
+	// TypeMVT. When empty and TileType is TypeMVT, Write derives vector_layers
+	// automatically by inspecting the MVT layers and property types in tiles.
+	VectorLayers []VectorLayer
 
 	// Bounds and center are advisory; zero values are derived from the
 	// tiles.
@@ -60,6 +74,7 @@ func Write(w io.Writer, tiles map[tile.ID][]byte, o WriteOptions) error {
 	}
 	type keyed struct {
 		id   uint64
+		z    int
 		data []byte
 	}
 	all := make([]keyed, 0, len(tiles))
@@ -70,7 +85,7 @@ func Write(w io.Writer, tiles map[tile.ID][]byte, o WriteOptions) error {
 		if id.Z < 0 || id.Z > 31 || id.X < 0 || id.Y < 0 || id.X >= n || id.Y >= n {
 			return fmt.Errorf("pmtiles: tile %v is out of range", id)
 		}
-		all = append(all, keyed{ZxyToID(uint8(id.Z), uint32(id.X), uint32(id.Y)), data})
+		all = append(all, keyed{ZxyToID(uint8(id.Z), uint32(id.X), uint32(id.Y)), id.Z, data})
 		minZ, maxZ = min(minZ, id.Z), max(maxZ, id.Z)
 		lat1, lng1 := tile.Unproject(float64(id.X*256), float64(id.Y*256), id.Z, 256)
 		lat2, lng2 := tile.Unproject(float64((id.X+1)*256), float64((id.Y+1)*256), id.Z, 256)
@@ -122,7 +137,85 @@ func Write(w io.Writer, tiles map[tile.ID][]byte, o WriteOptions) error {
 		TypeJPEG: "jpg",
 		TypeWebP: "webp",
 	}[o.TileType]
-	metaJSON, _ := json.Marshal(map[string]any{"name": o.Name, "attribution": o.Attribution, "format": formatName})
+	metaDoc := map[string]any{"name": o.Name, "attribution": o.Attribution, "format": formatName}
+	if o.TileType == TypeMVT {
+		vLayers := make([]VectorLayer, 0, len(o.VectorLayers))
+		if len(o.VectorLayers) > 0 {
+			for _, vl := range o.VectorLayers {
+				fields := vl.Fields
+				if fields == nil {
+					fields = map[string]string{}
+				}
+				vLayers = append(vLayers, VectorLayer{
+					ID:          vl.ID,
+					Fields:      fields,
+					Description: vl.Description,
+					MinZoom:     vl.MinZoom,
+					MaxZoom:     vl.MaxZoom,
+				})
+			}
+		} else {
+			type layerAcc struct {
+				fields     map[string]string
+				minZ, maxZ int
+			}
+			var order []string
+			byName := map[string]*layerAcc{}
+			for _, k := range all {
+				raw := k.data
+				if len(raw) >= 2 && raw[0] == 0x1f && raw[1] == 0x8b {
+					if zr, zErr := gzip.NewReader(bytes.NewReader(raw)); zErr == nil {
+						unzipped, rErr := io.ReadAll(io.LimitReader(zr, DefaultMaxTileBytes+1))
+						_ = zr.Close()
+						if rErr == nil && len(unzipped) <= DefaultMaxTileBytes {
+							raw = unzipped
+						}
+					}
+				}
+				vt, dErr := DecodeMVT(raw)
+				if dErr != nil {
+					continue
+				}
+				for _, l := range vt.Layers {
+					acc, exists := byName[l.Name]
+					if !exists {
+						acc = &layerAcc{fields: map[string]string{}, minZ: k.z, maxZ: k.z}
+						byName[l.Name] = acc
+						order = append(order, l.Name)
+					} else {
+						acc.minZ = min(acc.minZ, k.z)
+						acc.maxZ = max(acc.maxZ, k.z)
+					}
+					for _, feat := range l.Features {
+						for fk, fv := range feat.Tags {
+							ft := mvtFieldTypeName(fv.Kind)
+							if ft == "" {
+								continue
+							}
+							if prev, seen := acc.fields[fk]; !seen {
+								acc.fields[fk] = ft
+							} else if prev != ft {
+								acc.fields[fk] = "String"
+							}
+						}
+					}
+				}
+			}
+			sort.Strings(order)
+			for _, name := range order {
+				acc := byName[name]
+				lo, hi := acc.minZ, acc.maxZ
+				vLayers = append(vLayers, VectorLayer{
+					ID:      name,
+					Fields:  acc.fields,
+					MinZoom: &lo,
+					MaxZoom: &hi,
+				})
+			}
+		}
+		metaDoc["vector_layers"] = vLayers
+	}
+	metaJSON, _ := json.Marshal(metaDoc)
 	meta := gzipBytes(metaJSON)
 
 	if o.MinLon == 0 && o.MaxLon == 0 && o.MinLat == 0 && o.MaxLat == 0 {
@@ -209,4 +302,17 @@ func gzipBytes(data []byte) []byte {
 	_, _ = zw.Write(data)
 	_ = zw.Close()
 	return buf.Bytes()
+}
+
+func mvtFieldTypeName(k MVTValueKind) string {
+	switch k {
+	case MVTString:
+		return "String"
+	case MVTBool:
+		return "Boolean"
+	case MVTFloat, MVTDouble, MVTInt, MVTUint, MVTSInt:
+		return "Number"
+	default:
+		return ""
+	}
 }

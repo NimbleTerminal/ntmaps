@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"sync/atomic"
 	"testing"
 )
 
@@ -127,5 +128,51 @@ func TestProviderBearerTokenRequiresHTTPS(t *testing.T) {
 	}
 	if _, err := p.Tile(context.Background(), ID{Z: 1, X: 0, Y: 0}); err == nil {
 		t.Fatal("expected HTTP provider with Bearer token to fail")
+	}
+}
+
+type countingDEMSource struct {
+	syntheticDEMSource
+	fetches *atomic.Int32
+}
+
+func (c countingDEMSource) Tile(ctx context.Context, id ID) (image.Image, error) {
+	c.fetches.Add(1)
+	return c.syntheticDEMSource.Tile(ctx, id)
+}
+
+func TestLoadDEMHonorsMaxTilesBudgetIncludingZoomZero(t *testing.T) {
+	var fetches atomic.Int32
+	src := countingDEMSource{
+		syntheticDEMSource: syntheticDEMSource{
+			tileSize: 64,
+			maxZoom:  15,
+			enc:      DEMTerrarium,
+			fn:       func(lat, lng float64) (float64, bool) { return 42.0, true },
+		},
+		fetches: &fetches,
+	}
+
+	// Region crossing equator & prime meridian spans 4 tiles at zoom 1, so
+	// MaxTiles: 1 must step down to zoom 0 and fetch exactly 1 tile.
+	grid, err := LoadDEM(context.Background(), -0.2, -0.2, 0.2, 0.2, DEMOptions{
+		Source:   src,
+		MaxTiles: 1,
+	})
+	if err != nil {
+		t.Fatalf("LoadDEM(MaxTiles=1): %v", err)
+	}
+	if grid.Zoom != 0 || fetches.Load() != 1 {
+		t.Fatalf("got zoom=%d fetches=%d, want zoom=0 fetches=1", grid.Zoom, fetches.Load())
+	}
+
+	// Explicit Zoom=2 with MaxTiles=1 requires 4 tiles and must fail before fetching.
+	fetches.Store(0)
+	if _, err := LoadDEM(context.Background(), -0.2, -0.2, 0.2, 0.2, DEMOptions{
+		Source:   src,
+		Zoom:     2,
+		MaxTiles: 1,
+	}); err == nil || fetches.Load() != 0 {
+		t.Fatalf("expected budget error with 0 fetches, got err=%v fetches=%d", err, fetches.Load())
 	}
 }

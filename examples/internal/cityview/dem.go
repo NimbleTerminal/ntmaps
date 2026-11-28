@@ -63,7 +63,7 @@ func OpenDEMSource(spec, encodingFlag, geoBaseURL string) (tile.Source, tile.DEM
 		trimmed := strings.TrimRight(base, "/")
 		token := demorun.GeoTokenFor(base)
 		nt := tile.Provider{
-			Name:        "ntcloud-dem",
+			Name:        "ntcloud-dem|" + trimmed,
 			URL:         trimmed + "/dem/{z}/{x}/{y}.png",
 			Attribution: "Terrain data via NTCloud (Mapzen, USGS 3DEP, SRTM)",
 			TileSize:    256,
@@ -90,7 +90,7 @@ func OpenDEMSource(spec, encodingFlag, geoBaseURL string) (tile.Source, tile.DEM
 
 	if strings.Contains(spec, "{z}") && strings.Contains(spec, "{x}") && strings.Contains(spec, "{y}") {
 		return tile.Provider{
-			Name:      "custom-dem",
+			Name:      "custom-dem|" + spec,
 			URL:       spec,
 			TileSize:  256,
 			MaxZoom:   15,
@@ -109,7 +109,7 @@ func OpenDEMSource(spec, encodingFlag, geoBaseURL string) (tile.Source, tile.DEM
 		}
 		token := demorun.GeoTokenFor(spec)
 		if strings.Contains(lower, "wmts") || strings.Contains(lower, "{tilematrix}") {
-			direct := tile.WMTS{Name: "wmts-dem", URL: spec, Token: token, UserAgent: demorun.UserAgent}
+			direct := tile.WMTS{URL: spec, Token: token, UserAgent: demorun.UserAgent}
 			if strings.Contains(lower, "{tilematrix}") && direct.Valid() {
 				return direct, enc, nop, nil
 			}
@@ -118,7 +118,7 @@ func OpenDEMSource(spec, encodingFlag, geoBaseURL string) (tile.Source, tile.DEM
 			src, err := tile.OpenWMTS(ctx, spec, tile.WMTSOptions{Token: token, UserAgent: demorun.UserAgent})
 			return src, enc, nop, err
 		}
-		directOGC := tile.OGCTiles{Name: "ogc-dem", URL: spec, Token: token, UserAgent: demorun.UserAgent}
+		directOGC := tile.OGCTiles{URL: spec, Token: token, UserAgent: demorun.UserAgent}
 		if directOGC.Valid() {
 			return directOGC, enc, nop, nil
 		}

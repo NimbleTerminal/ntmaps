@@ -10,6 +10,7 @@ import (
 	"image/color"
 	"io"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -38,15 +39,40 @@ type OGCTiles struct {
 	Client    *http.Client
 }
 
-// Info implements Source.
+// Info implements Source. When Name is empty, Info derives a collision-free
+// cache key from the templated endpoint URL and matrix identifiers.
 func (o OGCTiles) Info() Info {
+	name := o.Name
+	if name == "" && o.URL != "" {
+		name = o.defaultCacheName()
+	}
 	return Info{
-		Name:        o.Name,
+		Name:        name,
 		Attribution: o.Attribution,
 		TileSize:    o.TileSize,
 		MaxZoom:     o.MaxZoom,
 		Placeholder: o.Placeholder,
 	}
+}
+
+func (o OGCTiles) defaultCacheName() string {
+	var b strings.Builder
+	b.WriteString("ogc-tiles|url=")
+	b.WriteString(sanitizeCacheEndpoint(o.URL))
+	if len(o.MatrixIDs) > 0 {
+		zooms := make([]int, 0, len(o.MatrixIDs))
+		for z := range o.MatrixIDs {
+			zooms = append(zooms, z)
+		}
+		sort.Ints(zooms)
+		for _, z := range zooms {
+			b.WriteString("|m")
+			b.WriteString(strconv.Itoa(z))
+			b.WriteByte('=')
+			b.WriteString(o.MatrixIDs[z])
+		}
+	}
+	return b.String()
 }
 
 // Valid reports whether o has a complete OGC API - Tiles URI template.
@@ -181,19 +207,29 @@ type ogcTileSetDoc struct {
 }
 
 // ParseOGCTileSet parses an OGC API - Tiles 1.0 TileSet JSON document (or a
-// TileSets list containing an inline templated item link) into an OGCTiles Source.
+// TileSets collection containing an inline templated item link) into an OGCTiles Source.
 func ParseOGCTileSet(r io.Reader, o OGCTilesOptions) (OGCTiles, error) {
 	doc, err := decodeOGCTileSetDoc(r)
 	if err != nil {
 		return OGCTiles{}, err
 	}
-	if len(doc.TileSets) > 0 && len(doc.Links) == 0 {
+	if len(doc.TileSets) > 0 {
+		entryErr := ErrUnsupportedCRS
 		for i := range doc.TileSets {
-			if src, err := buildOGCTilesFromDoc(doc.TileSets[i], o); err == nil {
+			src, err := buildOGCTilesFromDoc(doc.TileSets[i], o)
+			if err == nil {
+				return src, nil
+			}
+			if !errors.Is(err, ErrUnsupportedCRS) {
+				entryErr = err
+			}
+		}
+		if len(doc.Links) > 0 {
+			if src, err := buildOGCTilesFromDoc(doc, o); err == nil {
 				return src, nil
 			}
 		}
-		return OGCTiles{}, ErrUnsupportedCRS
+		return OGCTiles{}, entryErr
 	}
 	return buildOGCTilesFromDoc(doc, o)
 }
@@ -335,20 +371,13 @@ func buildOGCTilesFromDoc(doc ogcTileSetDoc, o OGCTilesOptions) (OGCTiles, error
 		}
 	}
 
-	name := o.Name
-	if name == "" {
-		name = plainText(doc.Title)
-		if name == "" {
-			name = "ogc-tiles"
-		}
-	}
 	attr := o.Attribution
 	if attr == "" {
 		attr = doc.Attribution
 	}
 
 	src := OGCTiles{
-		Name:        name,
+		Name:        o.Name,
 		URL:         resolvedURL,
 		Attribution: plainText(attr),
 		TileSize:    o.TileSize,
@@ -360,6 +389,9 @@ func buildOGCTilesFromDoc(doc ogcTileSetDoc, o OGCTilesOptions) (OGCTiles, error
 		Token:       o.Token,
 		UserAgent:   o.UserAgent,
 		Client:      o.Client,
+	}
+	if src.Name == "" {
+		src.Name = src.defaultCacheName()
 	}
 	if !src.Valid() {
 		return OGCTiles{}, ErrNoSource

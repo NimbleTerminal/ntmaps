@@ -193,7 +193,6 @@ func openTileSource(archivePath, wmtsURL, wmtsLayer, ogcURL string) (tile.Source
 	case wmtsURL != "":
 		token := demorun.GeoTokenFor(wmtsURL)
 		direct := tile.WMTS{
-			Name:      "wmts",
 			URL:       wmtsURL,
 			Layer:     wmtsLayer,
 			Token:     token,
@@ -216,7 +215,6 @@ func openTileSource(archivePath, wmtsURL, wmtsLayer, ogcURL string) (tile.Source
 	case ogcURL != "":
 		token := demorun.GeoTokenFor(ogcURL)
 		direct := tile.OGCTiles{
-			Name:      "ogc-tiles",
 			URL:       ogcURL,
 			Token:     token,
 			UserAgent: demorun.UserAgent,

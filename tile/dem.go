@@ -153,13 +153,19 @@ func LoadDEM(ctx context.Context, south, west, north, east float64, opts DEMOpti
 		startZoom = min(opts.Zoom, min(info.Max(), MaxCoverZoom))
 		minZoom = startZoom
 	} else {
-		for z := topZoom; z >= 1; z-- {
+		foundZoom := false
+		for z := topZoom; z >= 0; z-- {
 			tx0, ty0, tx1, ty1 := demTileRange(south, west, north, east, z, tileSize)
-			if (tx1-tx0+1)*(ty1-ty0+1) <= maxTiles || z == 1 {
+			if (tx1-tx0+1)*(ty1-ty0+1) <= maxTiles {
 				startZoom = z
-				minZoom = max(1, z-4)
+				minZoom = max(0, z-4)
+				foundZoom = true
 				break
 			}
+		}
+		if !foundZoom {
+			tx0, ty0, tx1, ty1 := demTileRange(south, west, north, east, 0, tileSize)
+			return nil, fmt.Errorf("tile: DEM region requires %d tiles (limit %d)", (tx1-tx0+1)*(ty1-ty0+1), maxTiles)
 		}
 	}
 
@@ -184,7 +190,7 @@ func loadDEMAtZoom(ctx context.Context, south, west, north, east float64, zoom, 
 	tx0, ty0, tx1, ty1 := demTileRange(south, west, north, east, zoom, tileSize)
 	cols := tx1 - tx0 + 1
 	rows := ty1 - ty0 + 1
-	if cols <= 0 || rows <= 0 || cols*rows > hardDEMMaxTiles {
+	if cols <= 0 || rows <= 0 || cols*rows > maxTiles {
 		return nil, false, fmt.Errorf("tile: DEM region requires %d tiles (limit %d)", cols*rows, maxTiles)
 	}
 
@@ -353,9 +359,10 @@ func demTileRange(south, west, north, east float64, zoom, tileSize int) (tx0, ty
 	x0, y0, _ := Project(north, west, zoom, tileSize)
 	x1, y1, _ := Project(south, east, zoom, tileSize)
 	n := (1 << uint(zoom)) - 1
-	// Include a 2-pixel bilinear guard margin on every side.
-	tx0 = floorDiv(int(math.Floor(x0-2)), tileSize)
-	tx1 = floorDiv(int(math.Floor(x1+2)), tileSize)
+	// Include a 2-pixel bilinear guard margin on every side, clamped to the
+	// non-antimeridian world grid [0..n].
+	tx0 = max(0, min(n, floorDiv(int(math.Floor(x0-2)), tileSize)))
+	tx1 = max(0, min(n, floorDiv(int(math.Floor(x1+2)), tileSize)))
 	ty0 = max(0, min(n, floorDiv(int(math.Floor(y0-2)), tileSize)))
 	ty1 = max(0, min(n, floorDiv(int(math.Floor(y1+2)), tileSize)))
 	return tx0, ty0, tx1, ty1

@@ -3,6 +3,7 @@ package pmtiles
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
 	"testing"
@@ -390,5 +391,34 @@ func TestExtractCityMultiTileProtomapsAndOpenMapTiles(t *testing.T) {
 	cScene, err := city.Build(courtyardOnly, city.DefaultHeightPolicy())
 	if err != nil || len(cScene.Buildings) != 1 || len(cScene.Buildings[0].Holes) != 1 {
 		t.Fatalf("expected 1 courtyard hole on MVT building 500, got buildings=%d err=%v", len(cScene.Buildings), err)
+	}
+
+	// Verify PMTiles v3 §5 vector_layers metadata was automatically derived by Write.
+	metaRaw, err := raw.Metadata()
+	if err != nil {
+		t.Fatalf("raw.Metadata: %v", err)
+	}
+	var metaDoc struct {
+		Format       string        `json:"format"`
+		VectorLayers []VectorLayer `json:"vector_layers"`
+	}
+	if err := json.Unmarshal(metaRaw, &metaDoc); err != nil {
+		t.Fatalf("unmarshal MVT metadata: %v", err)
+	}
+	if metaDoc.Format != "pbf" || len(metaDoc.VectorLayers) == 0 {
+		t.Fatalf("missing vector_layers in MVT archive metadata: %s", string(metaRaw))
+	}
+	byID := map[string]VectorLayer{}
+	for _, vl := range metaDoc.VectorLayers {
+		byID[vl.ID] = vl
+		if vl.Fields == nil {
+			t.Fatalf("vector_layers entry %q has nil fields map", vl.ID)
+		}
+	}
+	if bVL, ok := byID["buildings"]; !ok || bVL.Fields["height"] != "Number" || bVL.Fields["pmap:kind"] != "String" || bVL.MinZoom == nil || *bVL.MinZoom != zoom {
+		t.Fatalf("unexpected derived buildings vector_layer: %+v", bVL)
+	}
+	if _, ok := byID["roads"]; !ok {
+		t.Fatalf("missing roads in derived vector_layers: %+v", metaDoc.VectorLayers)
 	}
 }

@@ -251,7 +251,12 @@ func (p Provider) TileDataMeta(ctx context.Context, id ID, validators Validators
 	if client == nil {
 		client = defaultClient
 	}
-	resp, err := geohttp.Do(client, req, p.Token)
+	var resp *http.Response
+	if p.Token != "" {
+		resp, err = geohttp.Do(client, req, p.Token)
+	} else {
+		resp, err = client.Do(req)
+	}
 	if err != nil {
 		return result, err
 	}
@@ -264,14 +269,22 @@ func (p Provider) TileDataMeta(ctx context.Context, id ID, validators Validators
 	case resp.StatusCode == http.StatusNotFound:
 		return result, ErrNotFound
 	case resp.StatusCode != http.StatusOK:
-		return result, &HTTPError{StatusCode: resp.StatusCode, URL: tileURL}
+		shown := tileURL
+		if p.Token != "" {
+			shown = "[redacted]"
+		}
+		return result, &HTTPError{StatusCode: resp.StatusCode, URL: shown}
 	}
 	result.Data, err = io.ReadAll(io.LimitReader(resp.Body, maxTileBytes+1))
 	if len(result.Data) > maxTileBytes {
 		return TileResponse{}, fmt.Errorf("tile: response exceeds %d bytes", maxTileBytes)
 	}
 	if err != nil {
-		return result, &url.Error{Op: "read", URL: req.URL.String(), Err: err}
+		shown := req.URL.String()
+		if p.Token != "" {
+			shown = "[redacted]"
+		}
+		return result, &url.Error{Op: "read", URL: shown, Err: err}
 	}
 	return result, nil
 }

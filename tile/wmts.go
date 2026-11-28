@@ -83,15 +83,90 @@ type WMTS struct {
 	Client    *http.Client
 }
 
-// Info implements Source.
+// Info implements Source. When Name is empty, Info derives a collision-free
+// cache key from the endpoint URL, layer, style, matrix set, format, and dimensions.
 func (w WMTS) Info() Info {
+	name := w.Name
+	if name == "" && w.URL != "" {
+		name = w.defaultCacheName()
+	}
 	return Info{
-		Name:        w.Name,
+		Name:        name,
 		Attribution: w.Attribution,
 		TileSize:    w.TileSize,
 		MaxZoom:     w.MaxZoom,
 		Placeholder: w.Placeholder,
 	}
+}
+
+func (w WMTS) defaultCacheName() string {
+	style := w.Style
+	if style == "" {
+		style = defaultWMTSStyle
+	}
+	tms := w.TileMatrixSet
+	if tms == "" {
+		tms = defaultWMTSMatrixSet
+	}
+	format := w.Format
+	if format == "" {
+		format = defaultWMTSFormat
+	}
+	var b strings.Builder
+	b.WriteString("wmts|url=")
+	b.WriteString(sanitizeCacheEndpoint(w.URL))
+	b.WriteString("|layer=")
+	b.WriteString(w.Layer)
+	b.WriteString("|style=")
+	b.WriteString(style)
+	b.WriteString("|tms=")
+	b.WriteString(tms)
+	b.WriteString("|fmt=")
+	b.WriteString(format)
+	if len(w.Dimensions) > 0 {
+		keys := make([]string, 0, len(w.Dimensions))
+		for k := range w.Dimensions {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			b.WriteString("|dim:")
+			b.WriteString(strings.ToLower(k))
+			b.WriteByte('=')
+			b.WriteString(w.Dimensions[k])
+		}
+	}
+	if len(w.MatrixIDs) > 0 {
+		zooms := make([]int, 0, len(w.MatrixIDs))
+		for z := range w.MatrixIDs {
+			zooms = append(zooms, z)
+		}
+		sort.Ints(zooms)
+		for _, z := range zooms {
+			b.WriteString("|m")
+			b.WriteString(strconv.Itoa(z))
+			b.WriteByte('=')
+			b.WriteString(w.MatrixIDs[z])
+		}
+	}
+	return b.String()
+}
+
+func sanitizeCacheEndpoint(raw string) string {
+	const openSentinel = "__NTMAPS_OPEN_BRACE__"
+	const closeSentinel = "__NTMAPS_CLOSE_BRACE__"
+	safe := strings.NewReplacer("{", openSentinel, "}", closeSentinel).Replace(strings.TrimSpace(raw))
+	u, err := url.Parse(safe)
+	if err != nil || u.Scheme == "" {
+		return strings.TrimSpace(raw)
+	}
+	u.User = nil
+	return strings.NewReplacer(
+		openSentinel, "{",
+		closeSentinel, "}",
+		url.PathEscape(openSentinel), "{",
+		url.PathEscape(closeSentinel), "}",
+	).Replace(u.String())
 }
 
 // Valid reports whether w has enough configuration to address tiles.
@@ -621,17 +696,13 @@ func (c *WMTSCapabilities) NewSource(o WMTSOptions) (WMTS, error) {
 	}
 	maps.Copy(dims, o.Dimensions)
 
-	name := o.Name
-	if name == "" {
-		name = "wmts-" + chosenLayer.Identifier
-	}
 	attr := o.Attribution
 	if attr == "" {
 		attr = c.Attribution
 	}
 
 	src := WMTS{
-		Name:          name,
+		Name:          o.Name,
 		URL:           resolvedURL,
 		Layer:         chosenLayer.Identifier,
 		Style:         style,
@@ -648,6 +719,9 @@ func (c *WMTSCapabilities) NewSource(o WMTSOptions) (WMTS, error) {
 		Token:         o.Token,
 		UserAgent:     o.UserAgent,
 		Client:        o.Client,
+	}
+	if src.Name == "" {
+		src.Name = src.defaultCacheName()
 	}
 	if !src.Valid() {
 		return WMTS{}, ErrNoSource

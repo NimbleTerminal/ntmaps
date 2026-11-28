@@ -95,7 +95,8 @@ func TestBundledStamfordGLBAnd3DTilesBake(t *testing.T) {
 }
 
 func TestLoadVectorPMTilesAutoCentersAndBuildsScene(t *testing.T) {
-	tid := tile.ID{Z: 15, X: 9649, Y: 12320}
+	// Regional Stamford tile (far from cityview3d's default Manhattan 40.7415, -73.989).
+	tid := tile.ID{Z: 15, X: 9690, Y: 12302}
 	mvtBytes, err := pmtiles.EncodeMVT(pmtiles.MVTTile{
 		Layers: []pmtiles.MVTLayer{
 			{
@@ -110,7 +111,7 @@ func TestLoadVectorPMTilesAutoCentersAndBuildsScene(t *testing.T) {
 						"roof_shape": pmtiles.MVTStringVal("pyramidal"),
 					},
 					Polygons: []pmtiles.MVTPolygonFeature{{
-						Outer: []pmtiles.MVTPoint{{1800, 1800}, {2300, 1800}, {2300, 2300}, {1800, 2300}, {1800, 1800}},
+						Outer: []pmtiles.MVTPoint{{X: 1800, Y: 1800}, {X: 2300, Y: 1800}, {X: 2300, Y: 2300}, {X: 1800, Y: 2300}, {X: 1800, Y: 1800}},
 					}},
 				}},
 			},
@@ -123,7 +124,7 @@ func TestLoadVectorPMTilesAutoCentersAndBuildsScene(t *testing.T) {
 					Tags: map[string]pmtiles.MVTValue{
 						"pmap:kind": pmtiles.MVTStringVal("minor_road"),
 					},
-					Lines: [][]pmtiles.MVTPoint{{{1500, 2400}, {2600, 2400}}},
+					Lines: [][]pmtiles.MVTPoint{{{X: 1500, Y: 2400}, {X: 2600, Y: 2400}}},
 				}},
 			},
 		},
@@ -148,18 +149,29 @@ func TestLoadVectorPMTilesAutoCentersAndBuildsScene(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Pass dummy default bounds with explicitBounds=false: loadVectorPMTiles
-	// should auto-center on the archive's CenterLat/CenterLon and extract the MVT scene.
-	dummy, _ := city.Around(city.Coordinate{Lat: 0, Lon: 0}, 200)
-	ds, err := loadVectorPMTiles(archivePath, dummy, false, 200)
+	// Default Manhattan bounds + "-radius 300" alone (without -lat/-lon) must still
+	// auto-center on the Stamford archive rather than querying Manhattan.
+	explicitCenter, explicitBounds := resolveFlagOverrides("radius")
+	if explicitCenter || !explicitBounds {
+		t.Fatalf("resolveFlagOverrides(radius) = center:%v bounds:%v, want false/true", explicitCenter, explicitBounds)
+	}
+	manhattanDefault, _ := city.Around(city.Coordinate{Lat: 40.7415, Lon: -73.989}, 300)
+	ds, err := loadVectorPMTiles(archivePath, manhattanDefault, explicitCenter, 300)
 	if err != nil {
-		t.Fatalf("loadVectorPMTiles: %v", err)
+		t.Fatalf("loadVectorPMTiles(-radius 300): %v", err)
 	}
 	scene, err := city.Build(ds, city.DefaultHeightPolicy())
 	if err != nil || len(scene.Buildings) != 1 || len(scene.Roads) == 0 {
-		t.Fatalf("built MVT scene: buildings=%d roads=%d err=%v", len(scene.Buildings), len(scene.Roads), err)
+		t.Fatalf("built MVT scene with -radius 300: buildings=%d roads=%d err=%v", len(scene.Buildings), len(scene.Roads), err)
 	}
 	if scene.Buildings[0].Height.RoofShape != city.RoofPyramidal {
 		t.Fatalf("expected pyramidal roof from MVT, got %+v", scene.Buildings[0].Height)
+	}
+
+	// Explicit -lat/-lon at Manhattan must NOT auto-center on Stamford.
+	explicitCenterBoth, _ := resolveFlagOverrides("lat", "lon", "radius")
+	manhattanDS, err := loadVectorPMTiles(archivePath, manhattanDefault, explicitCenterBoth, 300)
+	if err != nil || len(manhattanDS.Buildings) != 0 {
+		t.Fatalf("explicit -lat/-lon should query Manhattan (0 buildings in Stamford fixture), got %d err=%v", len(manhattanDS.Buildings), err)
 	}
 }

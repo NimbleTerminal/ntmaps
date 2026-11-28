@@ -388,7 +388,6 @@ func OpenGroundSource(style, archivePath, wmtsURL, wmtsLayer, ogcURL string) (sr
 	case wmtsURL != "":
 		token := demorun.GeoTokenFor(wmtsURL)
 		direct := tile.WMTS{
-			Name:      "wmts",
 			URL:       wmtsURL,
 			Layer:     wmtsLayer,
 			Token:     token,
@@ -411,7 +410,6 @@ func OpenGroundSource(style, archivePath, wmtsURL, wmtsLayer, ogcURL string) (sr
 	case ogcURL != "":
 		token := demorun.GeoTokenFor(ogcURL)
 		direct := tile.OGCTiles{
-			Name:      "ogc-tiles",
 			URL:       ogcURL,
 			Token:     token,
 			UserAgent: demorun.UserAgent,
