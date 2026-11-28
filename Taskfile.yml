@@ -177,7 +177,7 @@ tasks:
       CGO_ENABLED: '0'
     cmds:
       - mkdir -p web/demos
-      - for: [explorer, mapview, mapview3d]
+      - for: [explorer, mapview, mapview3d, tiles3dview]
         cmd: go -C examples build -mod=readonly -o ../web/demos/{{.ITEM}}.wasm ./{{.ITEM}}
 
   build-wasm-site:
@@ -193,7 +193,7 @@ tasks:
     cmds:
       - node --check web/site.js
       - node scripts/check-site.mjs
-      - for: [explorer, mapview, mapview3d]
+      - for: [explorer, mapview, mapview3d, tiles3dview]
         cmd: node scripts/smoke-demo.mjs {{.ITEM}}
 
   serve-wasm-site:

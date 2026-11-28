@@ -3,9 +3,15 @@
 ## Unreleased
 
 - Support `multipolygon` (`outer`/`inner` courtyard holes and multi-way stitched
-  rings) and `type=building` relations in `city.Decode` and `city.Build`,
-  excluding open courtyards from `Scene.InsideBuilding`, and expand `Scene.Ground`
-  with a ground apron whenever boundary-straddling buildings extend past `Bounds`.
+  rings) and `type=building` relations in `city.Decode` and `city.Build`, accept
+  OSM Map API v0.6 `minlat`/`minlon`/`maxlat`/`maxlon` `Bounds` JSON alongside
+  `south`/`west`/`north`/`east`, exclude open courtyards from
+  `Scene.InsideBuilding`, and expand `Scene.Ground` with a ground apron whenever
+  boundary-straddling buildings extend past `Bounds`.
+- Bundle a compact downtown Stamford, Connecticut 3D neighborhood alongside
+  Flatiron (`explorer` pre-seeds both offline; `cityview3d` adds `-stamford`),
+  and fall back automatically to public Nominatim and OpenStreetMap `0.6/map.json`
+  in native examples when `NTCLOUD_TOKEN` and custom geo URLs are unset.
 - Drape raster street, satellite, and OGC WMTS/Tiles imagery onto `Scene.Ground`
   under extruded 3D buildings in `examples/internal/cityview`, `explorer`, and
   `cityview3d` with exact Web Mercator UV alignment, architectural facade colors
@@ -18,7 +24,8 @@
   viewer on `nt3d/widget`, `nt3d/geo`, `nt3d/tiles3d`, and `nt3d/tiles3d/scene`
   in WGS84 ENU meters with SSE `REPLACE`/`ADD` and implicit subtree refinement,
   `.glb`/`.gltf`/`.b3dm` meshes and Gaussian splats (`KHR_gaussian_splatting`
-  and `.spz`), headless `-snapshot`, and an offline multi-LOD Stamford sample;
+  and `.spz`), headless `-snapshot`, an offline multi-LOD Stamford sample, and
+  a live WASM browser demo (`?demo=tiles3dview`);
   add `-wmts`, `-wmts-layer`, and `-ogc-tiles` flags to `mapview`, plus Stamford
   and USGS WMTS imagery to `explorer`.
 - Add `tile.WMTS`, `tile.ParseWMTSCapabilities`, `tile.OpenWMTS`,

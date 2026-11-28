@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { setTimeout as delay } from 'node:timers/promises';
 const demo = process.argv[2];
-assert.ok(['explorer', 'mapview', 'mapview3d'].includes(demo));
+assert.ok(['explorer', 'mapview', 'mapview3d', 'tiles3dview'].includes(demo));
 // Go disables Fetch when process.argv0 identifies Node. Give the WASM
 // runtime a browser-like process descriptor so the stub owns every request.
 const nodeProcess = process;
@@ -15,6 +15,7 @@ globalThis.fetch = async () => { throw new Error('Offline smoke test'); };
 vm.runInThisContext(await readFile('web/wasm_exec.js', 'utf8'));
 const go = new Go();
 if (demo === 'explorer') go.argv = ['explorer', '-renderer', 'software', '-offline'];
+if (demo === 'tiles3dview') go.argv = ['tiles3dview', '-renderer', 'software'];
 let exitCode;
 go.exit = code => { exitCode = code; };
 const { instance } = await WebAssembly.instantiate(await readFile(`web/demos/${demo}.wasm`), go.importObject);
@@ -33,20 +34,24 @@ try {
   for (let n = 0; typeof globalThis.bubbletea_read !== 'function' && n < 100; n++) await delay(20);
   assert.equal(typeof globalThis.bubbletea_read, 'function');
   bubbletea_resize(100, 40);
-  const initial = await expectOutput(demo === 'explorer' ? '2D' : demo === 'mapview' ? 'Loading' : 'map zoom');
+  const initialMarker = demo === 'explorer' ? '2D' : demo === 'tiles3dview' ? 'Stamford 3D Tiles' : demo === 'mapview' ? 'Loading' : 'map zoom';
+  const initial = await expectOutput(initialMarker);
   if (demo === 'explorer') {
     assert.ok(initial.includes('\x1b[?1003h'), 'explorer enables terminal mouse motion reporting');
     // Wheel at the center of the wide-layout 2D map. The wheel zooms around
     // the cursor, and the bundled neighborhood only covers the place itself.
     bubbletea_write('\x1b[<64;67;20M');
     await delay(60);
+  } else if (demo === 'tiles3dview') {
+    assert.ok(initial.includes('\x1b[?1003h'), 'tiles3dview enables terminal mouse motion reporting');
   }
   bubbletea_write('\x1b]7501;?\x1b\\');
   const advertised = await expectOutput(':msg=');
   const encoded = advertised.match(/:msg=([A-Za-z0-9+/=]+)/)?.[1];
   assert.ok(encoded, 'action status payload');
   const description = Buffer.from(encoded, 'base64').toString('utf8');
-  assert.ok(description.includes(demo === 'explorer' ? '2D / 3D' : demo === 'mapview' ? 'North' : 'Rotate left'));
+  const actionMarker = demo === 'explorer' ? '2D / 3D' : demo === 'tiles3dview' ? 'Orbit left' : demo === 'mapview' ? 'North' : 'Rotate left';
+  assert.ok(description.includes(actionMarker));
   bubbletea_resize(60, 20);
   if (demo === 'explorer') {
     bubbletea_write('v');
@@ -74,6 +79,11 @@ try {
     await expectOutput('heights:'); // same neighborhood, preserved camera
     bubbletea_write('R');
     await expectOutput('Could not load'); // explicit refresh with live loading disabled
+  } else if (demo === 'tiles3dview') {
+    bubbletea_resize(100, 30);
+    bubbletea_write(']');
+    await expectOutput('SSE ≤ 32');
+    bubbletea_write('w');
   } else {
     bubbletea_write(demo === 'mapview' ? '\x1b[C' : 'n');
   }

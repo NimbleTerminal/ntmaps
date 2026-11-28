@@ -35,9 +35,11 @@ type osmElement struct {
 }
 
 // Decode accepts OSM Map API JSON (nodes + way references) or Overpass JSON
-// with full, unclipped way geometry. A valid top-level bounds object is required.
-// Building relations are counted and omitted:
-// this first implementation does not fill courtyard holes or join member ways.
+// with full, unclipped way geometry. A valid top-level bounds object is required
+// (south/west/north/east or OSM Map API minlat/minlon/maxlat/maxlon).
+// Building multipolygon relations (outer/inner courtyard rings, single- or
+// multi-way) and type=building part groups are decoded; incomplete or malformed
+// relations are counted in SkippedRelations.
 func Decode(r io.Reader) (Dataset, error) { return decode(r, nil) }
 
 // DecodeWithBounds overrides any bounds embedded in the source.

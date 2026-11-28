@@ -239,7 +239,7 @@ func initialModel(medium ntmaps.KittyMedium, loader *neighborhood.Loader, render
 
 	places = append([]curated.Place{
 		{Name: "Flatiron district", Description: "Bundled neighborhood: real building footprints and heights around Flatiron, Manhattan. Press v for 3D.", Lat: 40.7415, Lon: -73.989, Zoom: 17},
-		{Name: "Stamford downtown", Description: "Stamford Transportation Center & I-95 corridor, Connecticut (WGS84 ENU reference site). Press v for 3D or s for WMTS imagery.", Lat: 41.0465, Lon: -73.5418, Zoom: 16, Recommended: true},
+		{Name: "Stamford downtown", Description: "Bundled neighborhood: Stamford Transportation Center & I-95 corridor, Connecticut (WGS84 ENU reference site). Press v for 3D or s for WMTS imagery.", Lat: 41.0465, Lon: -73.5418, Zoom: 16, Recommended: true},
 	}, places...)
 	items := make([]list.Item, len(places))
 	for i, p := range places {
@@ -884,6 +884,13 @@ func newLoader(dir string, offline bool, client city.Client) (*neighborhood.Load
 		return nil, err
 	}
 	if err = l.Seed(city.Coordinate{Lat: 40.7415, Lon: -73.989}, 200, d); err != nil {
+		return nil, err
+	}
+	stamford, err := cityview.BundledStamford()
+	if err != nil {
+		return nil, err
+	}
+	if err = l.Seed(city.Coordinate{Lat: 41.0465, Lon: -73.5418}, 200, stamford); err != nil {
 		return nil, err
 	}
 	return l, nil

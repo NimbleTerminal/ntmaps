@@ -67,3 +67,58 @@ func TestTokenOriginBinding(t *testing.T) {
 		t.Fatal("old origin still trusted")
 	}
 }
+
+func TestUnauthenticatedNativeFallback(t *testing.T) {
+	t.Setenv("NTMAPS_GEO_URL", "")
+	t.Setenv("NTMAPS_GEOCODER_URL", "")
+	t.Setenv("GLOSS_GEOCODER", "")
+	t.Setenv("NTCLOUD_TOKEN", "")
+	t.Setenv("NTMAPS_GEO_TOKEN_ORIGIN", "")
+	previous := Geocoder
+	t.Cleanup(func() { Geocoder = previous })
+
+	ConfigureGeo("")
+	c := NeighborhoodClient("")
+	if runtime.GOOS == "js" {
+		g, ok := Geocoder.(*geocode.NTCloud)
+		if !ok || g.Endpoint != city.NTCloudBaseURL+"/search" || g.Token != "" {
+			t.Fatalf("expected anonymous NTCloud geocoder on js, got %#v", Geocoder)
+		}
+		if c.Endpoint != city.NTCloudBaseURL+"/neighborhood" || c.Token != "" {
+			t.Fatalf("expected anonymous NTCloud neighborhood client on js, got %+v", c)
+		}
+	} else {
+		g, ok := Geocoder.(*geocode.Nominatim)
+		if !ok || g.UserAgent != UserAgent {
+			t.Fatalf("expected Nominatim fallback without NTCLOUD_TOKEN, got %#v", Geocoder)
+		}
+		if c.Endpoint != "" || c.Token != "" {
+			t.Fatalf("expected direct OSM neighborhood client without NTCLOUD_TOKEN, got %+v", c)
+		}
+	}
+
+	// Explicit custom service roots still target that server even without a token.
+	ConfigureGeo("http://127.0.0.1:8080/v1/geo/")
+	gLocal, ok := Geocoder.(*geocode.NTCloud)
+	if !ok || gLocal.Endpoint != "http://127.0.0.1:8080/v1/geo/search" || gLocal.Token != "" {
+		t.Fatalf("expected custom NTCloud geocoder, got %#v", Geocoder)
+	}
+	cLocal := NeighborhoodClient("http://127.0.0.1:8080/v1/geo/")
+	if cLocal.Endpoint != "http://127.0.0.1:8080/v1/geo/neighborhood" || cLocal.Token != "" {
+		t.Fatalf("expected custom NTCloud neighborhood client, got %+v", cLocal)
+	}
+
+	// Setting NTCLOUD_TOKEN restores authenticated NTCloud on native builds.
+	t.Setenv("NTCLOUD_TOKEN", "native-secret")
+	ConfigureGeo("")
+	cAuth := NeighborhoodClient("")
+	if runtime.GOOS != "js" {
+		gAuth, ok := Geocoder.(*geocode.NTCloud)
+		if !ok || gAuth.Endpoint != city.NTCloudBaseURL+"/search" || gAuth.Token != "native-secret" {
+			t.Fatalf("expected authenticated NTCloud geocoder, got %#v", Geocoder)
+		}
+		if cAuth.Endpoint != city.NTCloudBaseURL+"/neighborhood" || cAuth.Token != "native-secret" {
+			t.Fatalf("expected authenticated NTCloud neighborhood client, got %+v", cAuth)
+		}
+	}
+}

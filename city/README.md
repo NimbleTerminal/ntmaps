@@ -38,7 +38,8 @@ convert between WGS84 geodetic coordinates, ECEF meters, and local ENU meters
 
 `Decode` accepts OSM Map API node references or full Overpass way geometry.
 Its JSON document must include
-`"bounds":{"south":40.74,"west":-73.991,"north":40.743,"east":-73.987}`.
+`"bounds":{"south":40.74,"west":-73.991,"north":40.743,"east":-73.987}` or
+OSM Map API v0.6 `"bounds":{"minlat":40.74,"minlon":-73.991,"maxlat":40.743,"maxlon":-73.987}`.
 Use `DecodeWithBounds(reader, bounds)` to supply or override bounds.
 
 `Client.Fetch(ctx, bounds)` retains the small-area editing Map API provider,
@@ -78,15 +79,21 @@ then the policy default (3 meters per floor, 9 meters per building).
 a base at or above that top resets to ground.
 
 `Volume` retains ID, Name, copied Tags, the cleaned counterclockwise Footprint
-(without a duplicated closing point, Z=0), its three-dimensional Min/Max AABB,
-Height, and Mesh. Concave simple rings and either input winding are supported.
-Building parts take precedence over containing outlines. Roofs remain flat.
+(without a duplicated closing point, Z=0), optional clockwise courtyard `Holes`
+(Z=0), its three-dimensional Min/Max AABB, Height, and Mesh. Concave simple
+rings, either input winding, `multipolygon` courtyard relations (closed or
+multi-way stitched `outer` and `inner` rings, extruded with inward-facing
+courtyard walls), and `type=building` part relations are supported. Building
+parts take precedence over containing outlines. Roofs remain flat. When
+boundary-straddling buildings extend outside `Bounds`, `Scene.Ground` expands
+around them with a 14-meter apron.
 
 `PolygonContains` includes polygon boundaries. `Scene.InsideBuilding` tests
-footprint containment and Euclidean wall clearance in XY, ignoring Z even for
-raised parts. A positive margin expands the collision region; negative margins
-act as zero. This linear scan is suitable for placing objects or building a
-navigation grid; it is not a spatial index.
+footprint containment (excluding open interior `Volume.Holes` courtyards) and
+Euclidean wall clearance in XY against both outer and inner walls, ignoring Z
+even for raised parts. A positive margin expands the collision region; negative
+margins act as zero. This linear scan is suitable for placing objects or
+building a navigation grid; it is not a spatial index.
 
 ## Streets
 
@@ -124,12 +131,11 @@ MaxRoads (4,000), MaxTriangles (200,000 building triangles), and MaxHeight
 Count budgets fail rather than truncate. Standalone ribbon meshes are outside
 the building triangle budget.
 
-Ways are limited to 512 source points. Building footprints must be closed,
-simple rings. Missing nodes, malformed ways, and unsupported building
-relations are recorded through skipped counts or Scene.Issues.
-Courtyards/multipolygon relations and their member building ways are still
-omitted; compaction preserves them for future support. Terrain, roof forms,
-and full polygon topology are not implemented.
+Ways and stitched relation rings are limited to 512 source points. Outer and
+inner building rings must be closed and simple. Missing nodes, malformed ways,
+and incomplete or self-intersecting building relations are recorded through
+skipped counts or `Scene.Issues`. Terrain, non-flat roof forms, and nested
+island-in-courtyard (`outer` inside `inner`) multipolygons are not implemented.
 
 Scenes are caller-owned; treat them as immutable when shared with a renderer.
 Scene.Scale and Normalize provide uniform centering for chart adapters.

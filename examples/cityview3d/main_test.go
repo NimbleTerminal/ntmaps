@@ -6,9 +6,13 @@ import (
 )
 
 func TestBundledLoad(t *testing.T) {
-	d, err := load("", false, city.Bounds{}, false, city.Client{})
+	d, err := load("", false, false, city.Bounds{}, false, city.Client{})
 	if err != nil || len(d.Buildings) == 0 {
-		t.Fatalf("bundled load: %v", err)
+		t.Fatalf("bundled Flatiron load: %v", err)
+	}
+	s, err := load("", false, true, city.Bounds{}, false, city.Client{})
+	if err != nil || len(s.Buildings) == 0 {
+		t.Fatalf("bundled Stamford load: %v", err)
 	}
 }
 

@@ -271,3 +271,13 @@ func TestOfflineBundledGroundDrapeAndStyleControls(t *testing.T) {
 		t.Fatalf("expected style 1 with offline drape cleared, got style=%d showing=%v", m.style, m.cityPane.GroundShowing())
 	}
 }
+
+func TestOfflineBundledStamfordLoadsIn3D(t *testing.T) {
+	m := fixture(t)
+	m.list.Select(1)
+	m.syncMapToSelection()
+	enterCity(t, m)
+	if !m.cached || len(m.cityPane.Scene.Buildings) < 90 {
+		t.Fatalf("expected cached offline Stamford 3D scene, got cached=%v buildings=%d", m.cached, len(m.cityPane.Scene.Buildings))
+	}
+}

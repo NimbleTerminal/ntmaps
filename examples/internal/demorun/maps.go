@@ -43,13 +43,20 @@ func GeoToken() string {
 	return os.Getenv("NTCLOUD_TOKEN")
 }
 
-func cloudGeocoder(baseURL string) *geocode.NTCloud {
+func cloudGeocoder(baseURL string) geocode.Geocoder {
 	endpoint := os.Getenv("NTMAPS_GEOCODER_URL")
 	if endpoint == "" {
 		endpoint = os.Getenv("GLOSS_GEOCODER")
 	}
 	if endpoint == "" {
-		endpoint = strings.TrimRight(baseURL, "/") + "/search"
+		if baseURL == "" {
+			baseURL = city.NTCloudBaseURL
+		}
+		trimmed := strings.TrimRight(baseURL, "/")
+		if runtime.GOOS != "js" && trimmed == city.NTCloudBaseURL && GeoTokenFor(baseURL) == "" {
+			return &geocode.Nominatim{UserAgent: UserAgent}
+		}
+		endpoint = trimmed + "/search"
 	}
 	return &geocode.NTCloud{Endpoint: endpoint, Token: geoTokenFor(endpoint), UserAgent: UserAgent}
 }
@@ -58,12 +65,18 @@ func cloudGeocoder(baseURL string) *geocode.NTCloud {
 // Full search URL environment overrides take precedence for geocoding only.
 func ConfigureGeo(baseURL string) { Geocoder = cloudGeocoder(baseURL) }
 
-// NeighborhoodClient configures cached neighborhood downloads.
+// NeighborhoodClient configures cached neighborhood downloads. Native runs
+// targeting the default NTCloud URL without NTCLOUD_TOKEN fall back to the
+// public OpenStreetMap v0.6 neighborhood API.
 func NeighborhoodClient(baseURL string) city.Client {
 	if baseURL == "" {
 		baseURL = city.NTCloudBaseURL
 	}
-	return city.NewNTCloudClient(baseURL, GeoTokenFor(baseURL))
+	token := GeoTokenFor(baseURL)
+	if runtime.GOOS != "js" && strings.TrimRight(baseURL, "/") == city.NTCloudBaseURL && token == "" {
+		return city.Client{}
+	}
+	return city.NewNTCloudClient(baseURL, token)
 }
 
 // GeoTokenFor returns optional native credentials only when endpoint shares the

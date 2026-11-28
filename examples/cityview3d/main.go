@@ -32,7 +32,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-func load(file string, live bool, bounds city.Bounds, explicitBounds bool, client city.Client) (city.Dataset, error) {
+func load(file string, live, stamford bool, bounds city.Bounds, explicitBounds bool, client city.Client) (city.Dataset, error) {
 	if live {
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer cancel()
@@ -40,6 +40,9 @@ func load(file string, live bool, bounds city.Bounds, explicitBounds bool, clien
 		d, err := client.Fetch(ctx, bounds)
 		d.Name = "OpenStreetMap neighborhood"
 		return d, err
+	}
+	if stamford {
+		return cityview.BundledStamford()
 	}
 	if file == "" {
 		return cityview.Bundled()
@@ -71,7 +74,8 @@ func load(file string, live bool, bounds city.Bounds, explicitBounds bool, clien
 func run() error {
 	geoURL := flag.String("geo-url", demorun.GeoURL(), "NTCloud geo service root (ending in /v1/geo)")
 	file := flag.String("file", "", "local OSM Map/Overpass JSON file (optional bounds object)")
-	live := flag.Bool("osm", false, "download one small OSM neighborhood via NTCloud instead of using bundled data")
+	stamford := flag.Bool("stamford", false, "use the bundled Stamford, Connecticut neighborhood instead of Flatiron")
+	live := flag.Bool("osm", false, "download one small OSM neighborhood instead of using bundled data")
 	lat := flag.Float64("lat", 40.7415, "live/file center latitude")
 	lon := flag.Float64("lon", -73.989, "live/file center longitude")
 	radius := flag.Float64("radius", 200, "live/file neighborhood radius in meters (25..500)")
@@ -91,8 +95,18 @@ func run() error {
 			explicitBounds = true
 		}
 	})
-	if *live && *file != "" {
-		return fmt.Errorf("choose -osm or -file")
+	sources := 0
+	if *live {
+		sources++
+	}
+	if *stamford {
+		sources++
+	}
+	if *file != "" {
+		sources++
+	}
+	if sources > 1 {
+		return fmt.Errorf("choose at most one of -osm, -stamford, or -file")
 	}
 	mode := chart.WebGPU
 	if *renderer == "software" {
@@ -110,7 +124,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	d, err := load(*file, *live, bounds, explicitBounds, demorun.NeighborhoodClient(*geoURL))
+	d, err := load(*file, *live, *stamford, bounds, explicitBounds, demorun.NeighborhoodClient(*geoURL))
 	if err != nil {
 		return err
 	}

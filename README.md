@@ -209,10 +209,12 @@ Requests reject redirects to another origin. Authenticated reverse requests must
 use the configured search origin. Empty results return
 `geocode.ErrNotFound`; malformed coordinates and oversized responses fail.
 
-The interactive examples and browser demos select OSM raster tiles and NTCloud
-geocoding, with prefetch disabled. Explorer and cityview3d also fetch live
-neighborhoods through NTCloud. `-geo-url` or `NTMAPS_GEO_URL` sets the service
-root (ending in `/v1/geo`); the default is
+The interactive examples and browser demos select OSM raster tiles, with
+prefetch disabled. Browser builds and authenticated native runs use NTCloud for
+geocoding and live neighborhood downloads; native runs targeting the default
+service root without `NTCLOUD_TOKEN` fall back automatically to public Nominatim
+and OpenStreetMap's `0.6/map.json` neighborhood endpoint. `-geo-url` or
+`NTMAPS_GEO_URL` sets the service root (ending in `/v1/geo`); the default is
 `https://geo.nimbleterminal.com/v1/geo`. For geocoding only,
 `NTMAPS_GEOCODER_URL` overrides the full search URL, with `GLOSS_GEOCODER` as a
 fallback. Native examples read an optional `NTCLOUD_TOKEN`; browser builds do
@@ -312,7 +314,7 @@ image while allowing the current frame to finish.
 | Program | Purpose |
 | --- | --- |
 | `mapview` | Minimal 2D map widget host: arrows/drag to pan, +/-/wheel to zoom, marker, glyph/Kitty toggle; `-pmtiles` serves a local archive, `-wmts` and `-ogc-tiles` serve OGC raster endpoints, `-geodata` shows a GeoJSON or GPX file, and `-snapshot out.png` renders headlessly |
-| `explorer` | Places browser: six base styles (`s`, including USGS WMTS imagery), seamarks overlay (`o`), routes with `F` to frame them, `G` to geocode a name, mouse drag and wheel, bundled offline Flatiron tiles, Stamford reference site, and switchable 2D / 3D buildings |
+| `explorer` | Places browser: six base styles (`s`, including USGS WMTS imagery), seamarks overlay (`o`), routes with `F` to frame them, `G` to geocode a name, mouse drag and wheel, bundled offline Flatiron tiles, bundled Flatiron and Stamford 3D neighborhoods, and switchable 2D / 3D buildings |
 | `cityview3d` | Standalone development viewer for the internal city helpers |
 | `tiles3dview` | Standalone OGC 3D Tiles 1.1 viewer (`tileset.json`, implicit subtrees, `.glb`/`.gltf`/`.b3dm` meshes, and Gaussian splats) on `nt3d/widget` in WGS84 ENU meters, with a bundled multi-LOD Stamford sample |
 | `mapview3d` | Flat textured-map rendering and performance fixture |
@@ -327,7 +329,8 @@ task build-ex-mapview
 ### Map explorer
 
 The richer places/list UI lives in `examples/explorer`. It starts at Flatiron,
-Manhattan; the first 3D neighborhood is bundled and works without network access.
+Manhattan; both the Flatiron and downtown Stamford 3D neighborhoods are bundled
+and work without network access.
 
 ```sh
 task build-ex-explorer
@@ -423,15 +426,17 @@ default). `multipolygon` courtyard relations (`outer`/`inner` rings) and
 `type=building` part groups are extruded with hollow courtyards; open/incomplete
 ways and invalid footprints are omitted and counted in the HUD.
 
-Load a local OSM Map API/Overpass JSON file with `-file path.json`. An optional
-top-level `bounds` object uses `south`, `west`, `north`, `east`; otherwise supply
-`-lat`, `-lon`, and `-radius` to describe its neighborhood. Overpass geometry must
-be complete, not clipped. A single live neighborhood fetch is explicit:
+Load a local OSM Map API/Overpass JSON file with `-file path.json` (or pass
+`-stamford` for the bundled downtown Stamford extract). An optional top-level
+`bounds` object uses `south`, `west`, `north`, `east` or OSM Map API `minlat`,
+`minlon`, `maxlat`, `maxlon`; otherwise supply `-lat`, `-lon`, and `-radius` to
+describe its neighborhood. Overpass geometry must be complete, not clipped. A
+single live neighborhood fetch is explicit:
 
 ```sh
 ./bin/ntmaps-cityview3d -osm -lat 40.7415 -lon -73.989 -radius 200
 ./bin/ntmaps-cityview3d -ground satellite -medium shm
-./bin/ntmaps-cityview3d -file /tmp/stamford-osm.json -medium shm \
+./bin/ntmaps-cityview3d -stamford -medium shm \
   -wmts https://cteco.uconn.edu/ctraster/rest/services/images/Ortho_2023_tiled/ImageServer/WMTS/1.0.0/WMTSCapabilities.xml
 ./bin/ntmaps-cityview3d -snapshot /tmp/city.png
 ./bin/ntmaps-cityview3d -export /tmp/city.obj
@@ -509,7 +514,7 @@ module path is `nimbleterminal.dev/ntmaps`, hosted at
 Run `task test` for both modules, `task build` for native binaries, and
 `task ci` for race tests, vet, dependency checks, native builds, and browser
 smoke tests. Build the browser site with `task build-wasm-site`, then serve it
-with `task serve-wasm-site`. The landing page offers the explorer, minimal 2D map, and flat-map fixture, with action
+with `task serve-wasm-site`. The landing page offers the explorer, OGC 3D Tiles 1.1 viewer, minimal 2D map, and flat-map fixture, with action
 buttons, renderer selection, and restart. Generated assets are ignored.
 GitHub Pages deploys only after the same CI checks pass.
 
