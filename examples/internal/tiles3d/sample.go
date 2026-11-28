@@ -118,23 +118,25 @@ func SampleFS() fs.FS {
 		return &[12]float64{cx, cy, cz, 80, 0, 0, 0, 80, 0, 0, 0, hz}
 	}
 
-	ts := Tileset{
-		Asset: Asset{
-			Version:   "1.1",
-			Copyright: "New Lock City / Stamford 3D Tiles 1.1 Synthetic Fixture (CC0)",
-		},
-		GeometricError: 90,
-		Root: Tile{
-			BoundingVolume: BoundingVolume{Region: &region},
-			GeometricError: 18,
-			Refine:         "REPLACE",
-			Transform:      &transform,
-			Content:        &Content{URI: "coarse.glb"},
-			Children: []Tile{
-				{BoundingVolume: BoundingVolume{Box: quadBox(-80, 80, 82)}, GeometricError: 0, Content: &Content{URI: "nw.glb"}},
-				{BoundingVolume: BoundingVolume{Box: quadBox(80, 80, 108)}, GeometricError: 0, Content: &Content{URI: "ne.glb"}},
-				{BoundingVolume: BoundingVolume{Box: quadBox(-80, -80, 44)}, GeometricError: 0, Content: &Content{URI: "sw.glb"}},
-				{BoundingVolume: BoundingVolume{Box: quadBox(80, -80, 86)}, GeometricError: 0, Content: &Content{URI: "se.glb"}},
+	// The document as nt3d/tiles3d reads it: plain JSON, written here by hand.
+	type object = map[string]any
+	quadrant := func(uri string, box *[12]float64) object {
+		return object{"boundingVolume": object{"box": box}, "geometricError": 0, "content": object{"uri": uri}}
+	}
+	ts := object{
+		"asset":          object{"version": "1.1", "copyright": "New Lock City / Stamford 3D Tiles 1.1 Synthetic Fixture (CC0)"},
+		"geometricError": 90,
+		"root": object{
+			"boundingVolume": object{"region": region},
+			"geometricError": 18,
+			"refine":         "REPLACE",
+			"transform":      transform,
+			"content":        object{"uri": "coarse.glb"},
+			"children": []object{
+				quadrant("nw.glb", quadBox(-80, 80, 82)),
+				quadrant("ne.glb", quadBox(80, 80, 108)),
+				quadrant("sw.glb", quadBox(-80, -80, 44)),
+				quadrant("se.glb", quadBox(80, -80, 86)),
 			},
 		},
 	}

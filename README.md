@@ -314,7 +314,7 @@ image while allowing the current frame to finish.
 | `mapview` | Minimal 2D map widget host: arrows/drag to pan, +/-/wheel to zoom, marker, glyph/Kitty toggle; `-pmtiles` serves a local archive, `-wmts` and `-ogc-tiles` serve OGC raster endpoints, `-geodata` shows a GeoJSON or GPX file, and `-snapshot out.png` renders headlessly |
 | `explorer` | Places browser: six base styles (`s`, including USGS WMTS imagery), seamarks overlay (`o`), routes with `F` to frame them, `G` to geocode a name, mouse drag and wheel, bundled offline Flatiron tiles, Stamford reference site, and switchable 2D / 3D buildings |
 | `cityview3d` | Standalone development viewer for the internal city helpers |
-| `tiles3dview` | Standalone OGC 3D Tiles 1.1 mesh viewer (`tileset.json`, `.glb`/`.gltf`/`.b3dm`) on `nt3d/widget` in WGS84 ENU meters, with a bundled multi-LOD Stamford sample |
+| `tiles3dview` | Standalone OGC 3D Tiles 1.1 viewer (`tileset.json`, implicit subtrees, `.glb`/`.gltf`/`.b3dm` meshes, and Gaussian splats) on `nt3d/widget` in WGS84 ENU meters, with a bundled multi-LOD Stamford sample |
 | `mapview3d` | Flat textured-map rendering and performance fixture |
 
 The small 2D example keeps application concerns out of the embedding code:
@@ -439,7 +439,7 @@ attribution are recorded in [examples/cityview3d/DATA.md](examples/cityview3d/DA
 
 ## Experimental 3D Tiles viewer
 
-`tiles3dview` streams OGC 3D Tiles 1.1 mesh tilesets (`tileset.json` with `.glb`, `.gltf`, legacy `.b3dm` `RTC_CENTER`, and external sub-tilesets) directly into an `nt3d/widget` scene using `city.ENU` float64 origins (`Scene.SetNodeOrigin` and `Camera.Origin`). Without `-tileset`, it starts offline with a bundled multi-LOD downtown Stamford, Connecticut tileset whose coarse root refines via `REPLACE` into four quadrant leaf tiles:
+`tiles3dview` streams OGC 3D Tiles 1.1 tilesets (`tileset.json`, external and implicit subtrees, `.glb`, `.gltf`, legacy `.b3dm` `RTC_CENTER`, and `KHR_gaussian_splatting` / `.spz` splats) into an `nt3d/widget` scene through `nt3d/tiles3d`, `nt3d/tiles3d/scene`, and `nt3d/geo.ENU` float64 origins (`Scene.SetNodeOrigin` and `Camera.Origin`). Without `-tileset`, it starts offline with a bundled multi-LOD downtown Stamford, Connecticut tileset whose coarse root refines via `REPLACE` into four quadrant leaf tiles:
 
 ```sh
 task build-ex-tiles3dview
@@ -477,9 +477,9 @@ Made with :heart: and :fire: by the team behind [Nimble.Markets](https://nimble.
 
 ## Development and browser demos
 
-Both Go modules pin ntpicture v0.1.5, including capability-gated frame updates.
+Both Go modules pin ntpicture v0.2.0, including capability-gated frame updates.
 Native and browser builds use released modules; no sibling checkout is required.
-The examples use ntcharts3d v0.3.6 for continuous camera frame presentation,
+The examples use ntcharts3d v0.4.0 for continuous camera frame presentation,
 with wgpu v0.34.5 and naga v0.20.4 for the working Metal backend.
 
 In Kitty mode, ntmaps retains a canvas twice the viewport width and height when
@@ -492,7 +492,7 @@ renderer. Attribution stays in the fixed terminal row; `Image()` retains
 viewport-sized pixels with embedded attribution for exports.
 
 The root module contains the map widget. `examples/go.mod` owns ntcharts3d
-v0.3.6 (with nt3d v0.8.1) and [booba](https://nimbleterminal.dev/booba) v0.12.1; library users do not inherit the demo or GPU
+v0.4.0 (with nt3d v0.14.0) and [booba](https://nimbleterminal.dev/booba) v0.13.0; library users do not inherit the demo or GPU
 dependencies. ntcharts3d uses published nt3d and the same pinned ntpicture release. The root
 module path is `nimbleterminal.dev/ntmaps`, hosted at
 [github.com/NimbleTerminal/ntmaps](https://github.com/NimbleTerminal/ntmaps).

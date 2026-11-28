@@ -3,10 +3,12 @@
 ## Unreleased
 
 - Add `examples/tiles3dview` (`./bin/ntmaps-tiles3dview`), an OGC 3D Tiles 1.1
-  mesh viewer on `nt3d/widget` in WGS84 ENU meters with SSE `REPLACE`/`ADD`
-  refinement, `.glb`/`.gltf`/`.b3dm` loading, headless `-snapshot`, and an
-  offline multi-LOD Stamford sample; add `-wmts`, `-wmts-layer`, and
-  `-ogc-tiles` flags to `mapview`, plus Stamford and USGS WMTS imagery to `explorer`.
+  viewer on `nt3d/widget`, `nt3d/geo`, `nt3d/tiles3d`, and `nt3d/tiles3d/scene`
+  in WGS84 ENU meters with SSE `REPLACE`/`ADD` and implicit subtree refinement,
+  `.glb`/`.gltf`/`.b3dm` meshes and Gaussian splats (`KHR_gaussian_splatting`
+  and `.spz`), headless `-snapshot`, and an offline multi-LOD Stamford sample;
+  add `-wmts`, `-wmts-layer`, and `-ogc-tiles` flags to `mapview`, plus Stamford
+  and USGS WMTS imagery to `explorer`.
 - Add `tile.WMTS`, `tile.ParseWMTSCapabilities`, `tile.OpenWMTS`,
   `tile.OGCTiles`, `tile.ParseOGCTileSet`, and `tile.OpenOGCTiles` for OGC WMTS
   1.0.0 (RESTful and KVP) and OGC API - Tiles 1.0 raster sources in Web
@@ -37,6 +39,11 @@
   center far outside the world. A Nominatim hit whose coordinates parse as
   `NaN`, `Inf`, or out of range is now an error rather than a map center that
   crashed the renderer.
+- Update `nt3d` to v0.14.0, `ntcharts3d` to v0.4.0, `ntpicture` to v0.2.0,
+  `ntcanvas` to v0.2.0, `booba` to v0.13.0, Bubble Tea to v2.2.0, Bubbles to
+  v2.2.2, `x/ansi` to v0.12.0, and Ultraviolet, keeping `wgpu` v0.34.5 and
+  `naga` v0.20.4 for the Metal backend. Refresh checksums and dependency
+  license notices.
 
 ## v0.6.3 (2026-11-04)
 
