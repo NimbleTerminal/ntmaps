@@ -336,8 +336,11 @@ task build-ex-explorer
 
 Press **`v` to switch 2D/3D**, `j`/`k` or Shift-Up/Down to choose a place, and `/`
 to filter the list. Filtering owns keyboard input until accepted or canceled.
-Arrows pan in 2D and orbit/tilt in 3D. In 3D, WASD moves, E/F rises/lowers,
-`+`/`-` zooms, `0` resets the camera and `t` switches GPU/software. In 2D, `s`
+Arrows pan in 2D and orbit/tilt in 3D. In 3D, the active map/satellite/WMTS style
+is draped onto the neighborhood ground plane (offline at zoom 18 for Flatiron);
+WASD moves, E/F rises/lowers, `+`/`-` zooms, `S` cycles ground style, `m` toggles
+the ground drape, `p` toggles architectural vs. height-provenance building colors,
+`0` resets the camera, and `t` switches GPU/software. In 2D, `s`
 changes map/satellite style, `f` cycles fit, and `[`/`]` changes optical zoom.
 `g` toggles glyph/Kitty output in either view; `?` expands the help.
 
@@ -412,10 +415,13 @@ E/F raises/lowers it, `+`/`-` zooms, `0` resets, and `t` switches GPU/software.
 `g` switches glyph/Kitty output. Only the loaded neighborhood is drawn; moving
 farther does not fetch more data. Flight has no collision detection.
 
-Building colors describe height provenance: orange uses a recorded height,
-blue estimates from floor counts, and gray uses a 9-meter default. Flat roofs,
-flat ground and road centerlines form the first scaffold. Courtyard relations,
-open/incomplete ways and invalid footprints are omitted and counted in the HUD.
+Buildings default to cohesive architectural facade tones (honoring OSM
+`building:colour` and `building:material` tags) with vertical ground-contact
+ambient occlusion and base plinth outlines; press **`p`** to toggle diagnostic
+height-provenance colors (orange recorded height, blue floor estimate, gray 9 m
+default). `multipolygon` courtyard relations (`outer`/`inner` rings) and
+`type=building` part groups are extruded with hollow courtyards; open/incomplete
+ways and invalid footprints are omitted and counted in the HUD.
 
 Load a local OSM Map API/Overpass JSON file with `-file path.json`. An optional
 top-level `bounds` object uses `south`, `west`, `north`, `east`; otherwise supply
@@ -424,6 +430,9 @@ be complete, not clipped. A single live neighborhood fetch is explicit:
 
 ```sh
 ./bin/ntmaps-cityview3d -osm -lat 40.7415 -lon -73.989 -radius 200
+./bin/ntmaps-cityview3d -ground satellite -medium shm
+./bin/ntmaps-cityview3d -file /tmp/stamford-osm.json -medium shm \
+  -wmts https://cteco.uconn.edu/ctraster/rest/services/images/Ortho_2023_tiled/ImageServer/WMTS/1.0.0/WMTSCapabilities.xml
 ./bin/ntmaps-cityview3d -snapshot /tmp/city.png
 ./bin/ntmaps-cityview3d -export /tmp/city.obj
 ```

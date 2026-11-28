@@ -10,14 +10,19 @@ import (
 	"math"
 	"nimbleterminal.dev/ntmaps/city"
 	picture "nimbleterminal.dev/ntpicture"
+	"strings"
 )
 
 type Model struct {
-	Chart   *chart.Model
-	Scene   city.Scene
-	Label   string
-	width   int
-	Skipped int
+	Chart      *chart.Model
+	Scene      city.Scene
+	Bounds     city.Bounds
+	Label      string
+	width      int
+	Skipped    int
+	drape      *GroundDrape
+	showGround bool
+	colorMode  ColorMode
 }
 
 func New(d city.Dataset, scene city.Scene, mode chart.RenderMode, medium picture.KittyMedium, sessions ...*picture.TerminalSession) (*Model, error) {
@@ -27,13 +32,14 @@ func New(d city.Dataset, scene city.Scene, mode chart.RenderMode, medium picture
 	}
 	c := chart.New(90, 28, chart.WithRenderMode(mode), chart.WithTerminalSession(session), chart.WithKittyMedium(medium), chart.WithAutoRotate(false), chart.WithBackground(cityBackground()), chart.WithAxes(chart.Axes{X: chart.Axis{Hidden: true}, Y: chart.Axis{Hidden: true}, Z: chart.Axis{Hidden: true}}))
 	c.SetColorLegendVisible(false)
-	c.SetSeries(citySeries{geometry(scene)})
+	c.SetSeries(groundSeries{ground: scene.Ground})
+	c.SetSeries(citySeries{geometry(scene, true, ColorsArchitectural)})
 	c.SetCamera(initialCamera(scene))
 	if err := c.Err(); err != nil {
 		c.Close()
 		return nil, err
 	}
-	return &Model{c, scene, d.Name, 90, d.SkippedWays + d.SkippedRelations + len(scene.Issues)}, nil
+	return &Model{Chart: c, Scene: scene, Bounds: SceneGroundBounds(scene, d.Bounds), Label: d.Name, width: 90, Skipped: d.SkippedWays + d.SkippedRelations + len(scene.Issues)}, nil
 }
 func (m *Model) Init() tea.Cmd { return m.Chart.Init() }
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -58,6 +64,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				mode = chart.Software
 			}
 			return m, m.Chart.SetRenderMode(mode)
+		case "m":
+			return m, m.ToggleGround()
+		case "p":
+			return m, m.ToggleColorMode()
 		case "w", "a", "s", "d", "e", "f":
 			c := m.Chart.Camera()
 			step := float32(8 * m.Scene.Scale())
@@ -98,11 +108,29 @@ func (m *Model) View() tea.View {
 		renderer += " (requested " + m.Chart.RequestedRenderMode().String() + ")"
 	}
 	s := m.Scene.Stats
+	groundDesc := "flat ground"
+	controls := "arrows look · WASD move · E/F rise/lower · +/- zoom · p colors · 0 reset · t renderer · g graphics · q quit"
+	credit := "© OpenStreetMap contributors · ODbL · experimental city viewer"
+	if m.drape != nil {
+		controls = "arrows look · WASD move · E/F rise/lower · +/- zoom · m ground · p colors · 0 reset · t renderer · g graphics · q quit"
+		if m.showGround {
+			groundDesc = fmt.Sprintf("%s z%d ground", m.drape.Label, m.drape.Zoom)
+			if m.drape.Attribution != "" && !strings.Contains(strings.ToLower(m.drape.Attribution), "openstreetmap") {
+				credit = "© OpenStreetMap contributors (ODbL) · " + m.drape.Attribution
+			}
+		} else {
+			groundDesc = "flat ground (m drapes)"
+		}
+	}
+	heightLine := fmt.Sprintf("architectural colors (p provenance) · heights: %d recorded · %d floors · %d defaults", s.Recorded, s.Levels, s.Default)
+	if m.colorMode == ColorsProvenance {
+		heightLine = fmt.Sprintf("heights: orange %d recorded · blue %d from floors · gray %d defaults (p architectural)", s.Recorded, s.Levels, s.Default)
+	}
 	lines := []string{
-		fmt.Sprintf("%s · %s · %d buildings · %d skipped · flat ground", m.Label, renderer, len(m.Scene.Buildings), m.Skipped),
-		fmt.Sprintf("heights: orange %d recorded · blue %d from floors · gray %d defaults", s.Recorded, s.Levels, s.Default),
-		"arrows look · WASD move · E/F rise/lower · +/- zoom · 0 reset · t renderer · g graphics · q quit",
-		"© OpenStreetMap contributors · ODbL · experimental city viewer",
+		fmt.Sprintf("%s · %s · %d buildings · %d skipped · %s", m.Label, renderer, len(m.Scene.Buildings), m.Skipped, groundDesc),
+		heightLine,
+		controls,
+		credit,
 	}
 	if err := m.Chart.Err(); err != nil {
 		lines[0] += " · " + err.Error()
@@ -117,8 +145,55 @@ func (m *Model) View() tea.View {
 func cityBackground() color.Color         { return color.RGBA{18, 27, 38, 255} }
 func (m *Model) SetSize(w, h int) tea.Cmd { m.width = w; return m.Chart.SetSize(w, max(3, h-4)) }
 func (m *Model) SetScene(d city.Dataset, s city.Scene) tea.Cmd {
-	m.Scene, m.Label, m.Skipped = s, d.Name, d.SkippedWays+d.SkippedRelations+len(s.Issues)
-	return tea.Batch(m.Chart.SetSeries(citySeries{geometry(s)}), m.Chart.SetCamera(initialCamera(s)))
+	m.Scene, m.Bounds, m.Label, m.Skipped = s, SceneGroundBounds(s, d.Bounds), d.Name, d.SkippedWays+d.SkippedRelations+len(s.Issues)
+	m.drape, m.showGround = nil, false
+	return tea.Batch(m.syncSeries(), m.Chart.SetCamera(initialCamera(s)))
+}
+
+// ToggleColorMode switches between architectural facade tones and height-provenance colors.
+func (m *Model) ToggleColorMode() tea.Cmd {
+	if m.colorMode == ColorsArchitectural {
+		m.colorMode = ColorsProvenance
+	} else {
+		m.colorMode = ColorsArchitectural
+	}
+	return m.syncSeries()
+}
+
+// ColorMode returns the active building coloring mode.
+func (m *Model) ColorMode() ColorMode { return m.colorMode }
+
+// SetGround drapes a north-up raster map or orthoimagery texture onto Scene.Ground,
+// or restores the flat slate ground when drape is nil.
+func (m *Model) SetGround(drape *GroundDrape) tea.Cmd {
+	m.drape = drape
+	m.showGround = drape != nil && drape.Texture != nil
+	return m.syncSeries()
+}
+
+// ToggleGround switches between the draped ground texture and the flat ground + road lines.
+func (m *Model) ToggleGround() tea.Cmd {
+	if m.drape == nil || m.drape.Texture == nil {
+		return nil
+	}
+	m.showGround = !m.showGround
+	return m.syncSeries()
+}
+
+// GroundShowing reports whether a draped ground texture is currently visible.
+func (m *Model) GroundShowing() bool {
+	return m.drape != nil && m.drape.Texture != nil && m.showGround
+}
+
+func (m *Model) syncSeries() tea.Cmd {
+	var active *GroundDrape
+	if m.showGround {
+		active = m.drape
+	}
+	return tea.Batch(
+		m.Chart.SetSeries(groundSeries{ground: m.Scene.Ground, drape: active}),
+		m.Chart.SetSeries(citySeries{geometry(m.Scene, active == nil, m.colorMode)}),
+	)
 }
 func (m *Model) Suspend() tea.Cmd {
 	c := m.Chart.Camera()

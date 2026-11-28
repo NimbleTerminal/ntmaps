@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Support `multipolygon` (`outer`/`inner` courtyard holes and multi-way stitched
+  rings) and `type=building` relations in `city.Decode` and `city.Build`,
+  excluding open courtyards from `Scene.InsideBuilding`, and expand `Scene.Ground`
+  with a ground apron whenever boundary-straddling buildings extend past `Bounds`.
+- Drape raster street, satellite, and OGC WMTS/Tiles imagery onto `Scene.Ground`
+  under extruded 3D buildings in `examples/internal/cityview`, `explorer`, and
+  `cityview3d` with exact Web Mercator UV alignment, architectural facade colors
+  (honoring OSM `building:colour`/`building:material`, vertical ground-contact
+  ambient occlusion, and base plinth outlines, with `p` toggling height-provenance
+  colors): `explorer` drapes the selected style in 3D (`S` cycles styles, `m`
+  toggles ground drape), and `cityview3d` adds `-ground`, `-pmtiles`, `-wmts`,
+  `-wmts-layer`, and `-ogc-tiles` flags.
 - Add `examples/tiles3dview` (`./bin/ntmaps-tiles3dview`), an OGC 3D Tiles 1.1
   viewer on `nt3d/widget`, `nt3d/geo`, `nt3d/tiles3d`, and `nt3d/tiles3d/scene`
   in WGS84 ENU meters with SSE `REPLACE`/`ADD` and implicit subtree refinement,

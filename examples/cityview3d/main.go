@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"time"
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
@@ -18,6 +19,8 @@ import (
 	"nimbleterminal.dev/ntmaps/city"
 	"nimbleterminal.dev/ntmaps/examples/internal/cityview"
 	"nimbleterminal.dev/ntmaps/examples/internal/demorun"
+	"nimbleterminal.dev/ntmaps/tile"
+	"nimbleterminal.dev/ntmaps/tile/pmtiles"
 	picture "nimbleterminal.dev/ntpicture"
 )
 
@@ -29,7 +32,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-func load(file string, live bool, bounds city.Bounds, client city.Client) (city.Dataset, error) {
+func load(file string, live bool, bounds city.Bounds, explicitBounds bool, client city.Client) (city.Dataset, error) {
 	if live {
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer cancel()
@@ -41,32 +44,28 @@ func load(file string, live bool, bounds city.Bounds, client city.Client) (city.
 	if file == "" {
 		return cityview.Bundled()
 	}
-	var raw []byte
-	name := file
-	if file != "" {
-		var err error
-		f, e := os.Open(file)
-		if e != nil {
-			return city.Dataset{}, e
-		}
-		defer f.Close()
-		raw, err = readSource(f)
-		if err != nil {
-			return city.Dataset{}, err
-		}
-		name = file
+	f, e := os.Open(file)
+	if e != nil {
+		return city.Dataset{}, e
 	}
-	var metadata struct {
-		Bounds city.Bounds `json:"bounds"`
-	}
-	if err := json.Unmarshal(raw, &metadata); err != nil {
+	defer f.Close()
+	raw, err := readSource(f)
+	if err != nil {
 		return city.Dataset{}, err
 	}
-	if metadata.Bounds.Validate() == nil {
-		bounds = metadata.Bounds
+	if !explicitBounds {
+		var metadata struct {
+			Bounds city.Bounds `json:"bounds"`
+		}
+		if err := json.Unmarshal(raw, &metadata); err != nil {
+			return city.Dataset{}, err
+		}
+		if metadata.Bounds.Validate() == nil {
+			bounds = metadata.Bounds
+		}
 	}
 	d, err := city.DecodeWithBounds(bytes.NewReader(raw), bounds)
-	d.Name = name
+	d.Name = file
 	return d, err
 }
 func run() error {
@@ -76,11 +75,22 @@ func run() error {
 	lat := flag.Float64("lat", 40.7415, "live/file center latitude")
 	lon := flag.Float64("lon", -73.989, "live/file center longitude")
 	radius := flag.Float64("radius", 200, "live/file neighborhood radius in meters (25..500)")
+	groundStyle := flag.String("ground", "", "drape ground imagery under 3D buildings: none, osm, light, dark, topo, satellite, or usgs")
+	archivePath := flag.String("pmtiles", "", "drape ground tiles from a local PMTiles archive")
+	wmtsURL := flag.String("wmts", "", "drape ground tiles from a WMTS GetCapabilities URL or RESTful {TileMatrix}/{TileRow}/{TileCol} template")
+	wmtsLayer := flag.String("wmts-layer", "", "optional WMTS layer identifier when -wmts points to GetCapabilities")
+	ogcURL := flag.String("ogc-tiles", "", "drape ground tiles from an OGC API - Tiles TileSet/TileSets JSON URL or template")
 	renderer := flag.String("renderer", "gpu", "renderer: gpu or software")
 	mediumFlag := flag.String("medium", "direct", "Kitty transport: direct or shm")
 	snapshot := flag.String("snapshot", "", "save a 1280x720 PNG and exit without opening a terminal")
 	export := flag.String("export", "", "write the built scene as a Wavefront OBJ file and exit without opening a terminal")
 	flag.Parse()
+	explicitBounds := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "lat" || f.Name == "lon" || f.Name == "radius" {
+			explicitBounds = true
+		}
+	})
 	if *live && *file != "" {
 		return fmt.Errorf("choose -osm or -file")
 	}
@@ -100,7 +110,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	d, err := load(*file, *live, bounds, demorun.NeighborhoodClient(*geoURL))
+	d, err := load(*file, *live, bounds, explicitBounds, demorun.NeighborhoodClient(*geoURL))
 	if err != nil {
 		return err
 	}
@@ -132,6 +142,26 @@ func run() error {
 	}
 	m := &model{pane}
 	defer m.Close()
+
+	groundSrc, groundLabel, closeGround, err := openGroundSource(*groundStyle, *archivePath, *wmtsURL, *wmtsLayer, *ogcURL)
+	if err != nil {
+		return err
+	}
+	defer closeGround()
+	if groundSrc != nil {
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+		drape, err := cityview.RenderGround(ctx, m.Bounds, cityview.GroundOptions{
+			Source:    groundSrc,
+			Label:     groundLabel,
+			UserAgent: demorun.UserAgent,
+		})
+		cancel()
+		if err != nil {
+			return fmt.Errorf("ground imagery: %w", err)
+		}
+		m.SetGround(drape)
+	}
+
 	if *snapshot != "" {
 		img, actual, err := m.Chart.Snapshot(1280, 720)
 		if err != nil {
@@ -152,8 +182,115 @@ func run() error {
 		fmt.Fprintf(os.Stderr, "%s: %d buildings; renderer=%s (requested %s); %d skipped\n", *snapshot, len(scene.Buildings), actual, mode, m.Skipped)
 		return nil
 	}
-	keys := demorun.Keys{Primary: []key.Binding{demorun.Binding("left", "Look left"), demorun.Binding("right", "Look right"), demorun.Binding("w", "Move forward"), demorun.Binding("s", "Move back"), demorun.Binding("t", "Renderer")}, More: []key.Binding{demorun.Binding("a", "Move left"), demorun.Binding("d", "Move right"), demorun.Binding("e", "Rise"), demorun.Binding("f", "Lower"), demorun.Binding("0", "Reset")}}
+	more := []key.Binding{demorun.Binding("a", "Move left"), demorun.Binding("d", "Move right"), demorun.Binding("e", "Rise"), demorun.Binding("f", "Lower"), demorun.Binding("0", "Reset")}
+	if groundSrc != nil {
+		more = append(more, demorun.Binding("m", "Ground"))
+	}
+	keys := demorun.Keys{Primary: []key.Binding{demorun.Binding("left", "Look left"), demorun.Binding("right", "Look right"), demorun.Binding("w", "Move forward"), demorun.Binding("s", "Move back"), demorun.Binding("t", "Renderer")}, More: more}
 	return demorun.Run(m, "cityview3d", "Explore a 3D neighborhood", keys)
+}
+
+func openGroundSource(style, archivePath, wmtsURL, wmtsLayer, ogcURL string) (tile.Source, string, func(), error) {
+	nop := func() {}
+	explicit := 0
+	if style != "" && style != "none" {
+		explicit++
+	}
+	for _, v := range []string{archivePath, wmtsURL, ogcURL} {
+		if v != "" {
+			explicit++
+		}
+	}
+	if explicit > 1 {
+		return nil, "", nop, fmt.Errorf("choose at most one of -ground, -pmtiles, -wmts, or -ogc-tiles")
+	}
+	switch {
+	case archivePath != "":
+		a, err := pmtiles.Open(archivePath, pmtiles.Options{})
+		if err != nil {
+			return nil, "", nop, err
+		}
+		return a, "PMTiles", func() { _ = a.Close() }, nil
+	case wmtsURL != "":
+		token := demorun.GeoTokenFor(wmtsURL)
+		direct := tile.WMTS{
+			Name:      "wmts",
+			URL:       wmtsURL,
+			Layer:     wmtsLayer,
+			Token:     token,
+			UserAgent: demorun.UserAgent,
+		}
+		if strings.Contains(strings.ToLower(wmtsURL), "{tilematrix}") && direct.Valid() {
+			return tile.FirstOf(direct, demorun.OpenStreetMap()), "WMTS", nop, nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		src, err := tile.OpenWMTS(ctx, wmtsURL, tile.WMTSOptions{
+			Layer:     wmtsLayer,
+			Token:     token,
+			UserAgent: demorun.UserAgent,
+		})
+		if err != nil {
+			return nil, "", nop, err
+		}
+		return tile.FirstOf(src, demorun.OpenStreetMap()), "WMTS", nop, nil
+	case ogcURL != "":
+		token := demorun.GeoTokenFor(ogcURL)
+		direct := tile.OGCTiles{
+			Name:      "ogc-tiles",
+			URL:       ogcURL,
+			Token:     token,
+			UserAgent: demorun.UserAgent,
+		}
+		if direct.Valid() {
+			return tile.FirstOf(direct, demorun.OpenStreetMap()), "OGC Tiles", nop, nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		src, err := tile.OpenOGCTiles(ctx, ogcURL, tile.OGCTilesOptions{
+			Token:     token,
+			UserAgent: demorun.UserAgent,
+		})
+		if err != nil {
+			return nil, "", nop, err
+		}
+		return tile.FirstOf(src, demorun.OpenStreetMap()), "OGC Tiles", nop, nil
+	}
+	switch strings.ToLower(strings.TrimSpace(style)) {
+	case "", "none":
+		return nil, "", nop, nil
+	case "osm":
+		return demorun.OpenStreetMap(), "OSM", nop, nil
+	case "light":
+		p := tile.CartoLight()
+		p.UserAgent = demorun.UserAgent
+		return p, "Light", nop, nil
+	case "dark":
+		p := tile.CartoDark()
+		p.UserAgent = demorun.UserAgent
+		return p, "Dark", nop, nil
+	case "topo":
+		p := tile.OpenTopoMap()
+		p.UserAgent = demorun.UserAgent
+		return p, "Topo", nop, nil
+	case "satellite":
+		p := tile.ArcGISWorldImagery()
+		p.UserAgent = demorun.UserAgent
+		return p, "Satellite", nop, nil
+	case "usgs":
+		fallback := tile.ArcGISWorldImagery()
+		fallback.UserAgent = demorun.UserAgent
+		return tile.FirstOf(tile.WMTS{
+			Name:        "usgs-imagery-wmts",
+			URL:         "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/WMTS/tile/1.0.0/USGSImageryOnly/default/GoogleMapsCompatible/{TileMatrix}/{TileRow}/{TileCol}",
+			Layer:       "USGSImageryOnly",
+			Attribution: "USGS The National Map (3DEP / NAIP, Public Domain)",
+			MaxZoom:     16,
+			UserAgent:   demorun.UserAgent,
+		}, fallback), "USGS WMTS", nop, nil
+	default:
+		return nil, "", nop, fmt.Errorf("ground must be none, osm, light, dark, topo, satellite, or usgs")
+	}
 }
 func main() {
 	if err := run(); err != nil {

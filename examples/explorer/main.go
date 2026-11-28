@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"time"
 
 	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/key"
@@ -178,13 +179,22 @@ func (k appKeys) ShortHelp() []key.Binding {
 }
 func (k appKeys) FullHelp() [][]key.Binding {
 	if k.in3D {
-		return [][]key.Binding{k.ShortHelp(), {k.refresh, demorun.Binding("0", "reset"), k.mode}}
+		return [][]key.Binding{k.ShortHelp(), {k.refresh, demorun.Binding("S", "style"), demorun.Binding("m", "ground"), demorun.Binding("p", "colors"), demorun.Binding("0", "reset"), k.mode}}
 	}
 	return [][]key.Binding{k.ShortHelp(), {k.optZoom, k.style, k.overlay, k.fit, k.frame}}
 }
 
+type groundDraped struct {
+	generation uint64
+	style      int
+	drape      *cityview.GroundDrape
+	err        error
+}
+
 type model struct {
 	terminal              *picture.TerminalSession
+	tileLoader            *tile.Loader
+	offline               bool
 	pointer               pointerState
 	zones                 *zone.Manager
 	itemPrefix            string
@@ -197,6 +207,9 @@ type model struct {
 	loadErr               error
 	request               uint64
 	cancel                context.CancelFunc
+	drapeGen              uint64
+	drapeCancel           context.CancelFunc
+	drapeStyle            int
 	cityKey               string
 	cached                bool
 	mv                    ntmaps.Model
@@ -213,7 +226,7 @@ type model struct {
 	width, height         int
 }
 
-func initialModel(medium ntmaps.KittyMedium, loader *neighborhood.Loader, renderer chart.RenderMode) *model {
+func initialModel(medium ntmaps.KittyMedium, loader *neighborhood.Loader, renderer chart.RenderMode, tileDir string, offline bool) *model {
 	places, err := curated.Embedded()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "load places: %v\n", err)
@@ -245,7 +258,8 @@ func initialModel(medium ntmaps.KittyMedium, loader *neighborhood.Loader, render
 	// which Kitty terminals downscale to a noticeably sharper image at no
 	// extra geographic coverage. Glyph mode is unaffected visually.
 	terminal := picture.NewTerminalSession(picture.TerminalOptions{})
-	cfg := ntmaps.Config{UserAgent: demorun.UserAgent, Geocoder: demorun.Geocoder, Session: terminal, Oversample: 2, KittyMedium: medium, PreferKitty: true}
+	tileLoader := tile.NewLoader(tile.Options{Dir: tileDir})
+	cfg := ntmaps.Config{Loader: tileLoader, UserAgent: demorun.UserAgent, Geocoder: demorun.Geocoder, Session: terminal, Oversample: 2, KittyMedium: medium, PreferKitty: true}
 	if runtime.GOOS != "js" {
 		// Animate arrow pans. Prefetch stays disabled for the public tile servers.
 		cfg.SmoothPan = true
@@ -262,18 +276,19 @@ func initialModel(medium ntmaps.KittyMedium, loader *neighborhood.Loader, render
 		fmt.Fprintf(os.Stderr, "bundled tiles: %v\n", err)
 		os.Exit(1)
 	}
-	m := &model{terminal: terminal,
+	m := &model{terminal: terminal, tileLoader: tileLoader, offline: offline,
 		zones: zones, itemPrefix: prefix,
 		loader: loader, medium: medium, renderer: renderer, mapMode: ntmaps.RenderGlyph,
-		mv:        mv,
-		archive:   archive,
-		routes:    routes(),
-		search:    newSearchInput(),
-		places:    places,
-		list:      l,
-		help:      help.New(),
-		keys:      newAppKeys(),
-		lastPlace: first,
+		drapeStyle: -1,
+		mv:         mv,
+		archive:    archive,
+		routes:     routes(),
+		search:     newSearchInput(),
+		places:     places,
+		list:       l,
+		help:       help.New(),
+		keys:       newAppKeys(),
+		lastPlace:  first,
 	}
 	m.mv.SetTileSource(m.baseSource())
 	m.mv.SetPaths(m.pathsFor(first))
@@ -291,11 +306,59 @@ func newSearchInput() textinput.Model {
 // baseSource is the current style, with the bundled Flatiron tiles in
 // front of OpenStreetMap when that style is selected.
 func (m *model) baseSource() tile.Source {
+	if m.offline {
+		if m.style == 0 && m.archive != nil {
+			return m.archive
+		}
+		return nil
+	}
 	src := styles[m.style].src()
 	if m.style == 0 && m.archive != nil {
 		return tile.FirstOf(m.archive, src)
 	}
 	return src
+}
+
+func (m *model) stopDrape() {
+	m.drapeGen++
+	if m.drapeCancel != nil {
+		m.drapeCancel()
+		m.drapeCancel = nil
+	}
+}
+
+func (m *model) requestDrape() tea.Cmd {
+	if m.cityPane == nil || !m.in3D {
+		return nil
+	}
+	m.stopDrape()
+	src := m.baseSource()
+	if !tile.Fetchable(src) {
+		m.drapeStyle = m.style
+		return m.cityPane.SetGround(nil)
+	}
+	bounds := m.cityPane.Bounds
+	label := styles[m.style].name
+	var overlays []tile.Source
+	if !m.offline {
+		overlays = append([]tile.Source(nil), m.mv.Overlays()...)
+	}
+	loader := m.tileLoader
+	gen := m.drapeGen
+	style := m.style
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	m.drapeCancel = cancel
+	return func() tea.Msg {
+		defer cancel()
+		drape, err := cityview.RenderGround(ctx, bounds, cityview.GroundOptions{
+			Source:    src,
+			Overlays:  overlays,
+			Loader:    loader,
+			Label:     label,
+			UserAgent: demorun.UserAgent,
+		})
+		return groundDraped{generation: gen, style: style, drape: drape, err: err}
+	}
 }
 
 func (m *model) pathsFor(p curated.Place) []ntmaps.Path {
@@ -339,6 +402,7 @@ func (m *model) stopLoad() {
 		m.cancel()
 		m.cancel = nil
 	}
+	m.stopDrape()
 	m.loading = false
 }
 func (m *model) requestCity(refresh bool) tea.Cmd {
@@ -361,7 +425,11 @@ func (m *model) requestCity(refresh bool) tea.Cmd {
 		camera := m.cityPane.Chart.Camera()
 		camera.Target.X = float32(target.X)
 		camera.Target.Y = float32(target.Y)
-		return tea.Sequence(cleanup, tea.Batch(m.cityPane.Chart.SetCamera(camera), m.cityPane.Resume(m.renderer)))
+		var drapeCmd tea.Cmd
+		if m.drapeStyle != m.style {
+			drapeCmd = m.requestDrape()
+		}
+		return tea.Sequence(cleanup, tea.Batch(m.cityPane.Chart.SetCamera(camera), m.cityPane.Resume(m.renderer), drapeCmd))
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancel = cancel
@@ -446,6 +514,16 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(cmds...)
 	case tea.MouseMsg:
 		return m, m.mouse(v)
+	case groundDraped:
+		if v.generation != m.drapeGen || m.cityPane == nil || !m.in3D {
+			return m, nil
+		}
+		m.drapeCancel = nil
+		if v.err != nil {
+			return m, nil
+		}
+		m.drapeStyle = v.style
+		return m, m.cityPane.SetGround(v.drape)
 	case cityLoaded:
 		if v.generation != m.request || !m.in3D {
 			return m, nil
@@ -456,6 +534,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if v.err != nil {
 			return m, nil
 		}
+		m.drapeStyle = -1
 		var cmd tea.Cmd
 		if m.cityPane == nil {
 			m.cityPane, m.loadErr = cityview.New(v.result.Data, v.result.Scene, m.renderer, m.medium, m.terminal)
@@ -469,7 +548,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.cityKey = v.key
 		m.cached = v.result.Cached
 		L := m.layout()
-		return m, tea.Batch(m.cityPane.SetSize(L.mapInnerW, L.mapInnerH), cmd)
+		return m, tea.Batch(m.cityPane.SetSize(L.mapInnerW, L.mapInnerH), cmd, m.requestDrape())
 	case tea.KeyPressMsg:
 		if v.String() == "ctrl+c" {
 			return m, m.quit()
@@ -496,8 +575,13 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Batch(cmd, m.syncMapToSelection())
 		}
 		if m.in3D {
-			if v.String() == "R" {
+			switch v.String() {
+			case "R":
 				return m, m.requestCity(true)
+			case "S":
+				m.style = (m.style + 1) % len(styles)
+				mapCmd := m.mv.SetTileSource(m.baseSource())
+				return m, tea.Batch(mapCmd, m.requestDrape())
 			}
 			if m.loading || m.loadErr != nil || m.cityPane == nil {
 				return m, nil
@@ -518,7 +602,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				mode = ntmaps.RenderGlyph
 			}
 			return m, m.mv.SetRenderMode(mode)
-		case "s":
+		case "s", "S":
 			m.style = (m.style + 1) % len(styles)
 			return m, m.mv.SetTileSource(m.baseSource())
 		case "F":
@@ -716,7 +800,7 @@ func (m *model) View() tea.View {
 	}
 
 	if m.in3D {
-		status = "3D · " + m.lastPlace.Name + " · 200 m neighborhood"
+		status = "3D · " + m.lastPlace.Name + " · " + styles[m.style].name + " · 200 m neighborhood"
 		if m.cached {
 			status += " · cached"
 		}
@@ -765,10 +849,14 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	m := initialModel(medium, loader, renderer)
+	tileDir := ""
+	if *cacheDir != "" && !*offline {
+		tileDir = tile.DefaultDir()
+	}
+	m := initialModel(medium, loader, renderer, tileDir, *offline)
 	err = demorun.Run(m, "explorer", "Explore maps and 3D buildings", demorun.Keys{
 		Primary: []key.Binding{demorun.Binding("v", "2D / 3D"), demorun.Binding("j", "Next place"), demorun.Binding("k", "Previous place"), demorun.Binding("left", "Left"), demorun.Binding("right", "Right")},
-		More:    []key.Binding{demorun.Binding("+", "Zoom in"), demorun.Binding("-", "Zoom out"), demorun.Binding("t", "Renderer"), demorun.Binding("w", "Move forward"), demorun.Binding("R", "Refresh 3D")},
+		More:    []key.Binding{demorun.Binding("+", "Zoom in"), demorun.Binding("-", "Zoom out"), demorun.Binding("S", "Style"), demorun.Binding("m", "Ground"), demorun.Binding("t", "Renderer"), demorun.Binding("w", "Move forward"), demorun.Binding("R", "Refresh 3D")},
 	})
 	m.Close()
 	if err != nil {
