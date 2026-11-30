@@ -36,6 +36,12 @@ type TilesetOptions struct {
 type Part struct {
 	Name string
 	Mesh city.Mesh
+
+	// Scalars, when it has one value per vertex, is written as the
+	// float vertex attribute ScalarName, which glTF requires to begin
+	// with an underscore.
+	Scalars    []float32
+	ScalarName string
 }
 
 type gltfAsset struct {
@@ -230,6 +236,10 @@ func sRGBToLinearByte(u uint8) uint8 {
 	return uint8(math.Round(min(1, max(0, lin)) * 255))
 }
 
+// EncodeParts writes meshes as one binary glTF 2.0 model, a node each.
+// Mesh positions are east, north, up (Z up); glTF is Y up, so they are
+// written as x = east, y = up, z = -north (south). Vertex colors are
+// converted from sRGB to linear. extras goes on the scene.
 func EncodeParts(parts []Part, generator, copyright, sceneName string, extras map[string]any) ([]byte, error) {
 	doc := gltfDocument{
 		Asset: gltfAsset{
@@ -315,6 +325,15 @@ func EncodeParts(parts []Part, generator, copyright, sceneName string, extras ma
 		colLen := binBuf.Len() - colOff
 		padBin4()
 
+		scalarOff, scalarLen := 0, 0
+		hasScalars := len(part.Scalars) == vCount && part.ScalarName != ""
+		if hasScalars {
+			scalarOff = binBuf.Len()
+			_ = binary.Write(&binBuf, binary.LittleEndian, part.Scalars)
+			scalarLen = binBuf.Len() - scalarOff
+			padBin4()
+		}
+
 		idxOff := binBuf.Len()
 		idxCompType := 5123 // UNSIGNED_SHORT
 		if vCount > 65534 {
@@ -347,18 +366,25 @@ func EncodeParts(parts []Part, generator, copyright, sceneName string, extras ma
 			gltfAccessor{BufferView: bvBase + 3, ComponentType: idxCompType, Count: iCount, Type: "SCALAR"},
 		)
 
+		attributes := map[string]int{
+			"POSITION": accBase,
+			"NORMAL":   accBase + 1,
+			"COLOR_0":  accBase + 2,
+		}
+		if hasScalars {
+			attributes[part.ScalarName] = len(doc.Accessors)
+			doc.BufferViews = append(doc.BufferViews, gltfBufferView{Buffer: 0, ByteOffset: scalarOff, ByteLength: scalarLen, Target: 34962})
+			doc.Accessors = append(doc.Accessors, gltfAccessor{BufferView: len(doc.BufferViews) - 1, ComponentType: 5126, Count: vCount, Type: "SCALAR"})
+		}
+
 		meshIdx := len(doc.Meshes)
 		doc.Meshes = append(doc.Meshes, gltfMesh{
 			Name: part.Name,
 			Primitives: []gltfPrimitive{
 				{
-					Attributes: map[string]int{
-						"POSITION": accBase,
-						"NORMAL":   accBase + 1,
-						"COLOR_0":  accBase + 2,
-					},
-					Indices:  accBase + 3,
-					Material: 0,
+					Attributes: attributes,
+					Indices:    accBase + 3,
+					Material:   0,
 				},
 			},
 		})

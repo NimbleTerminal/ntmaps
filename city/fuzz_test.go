@@ -190,3 +190,52 @@ func FuzzGeoRoundTrip(f *testing.F) {
 		}
 	})
 }
+
+// FuzzReadFootprints feeds arbitrary bytes to the footprints reader and
+// builds a district from whatever it keeps. Wrong input is an error or a
+// counted skip, never a panic, and every built mesh must be well formed.
+func FuzzReadFootprints(f *testing.F) {
+	f.Add([]byte(`{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"h":"100","g":32.5,"id":7},"geometry":{"type":"Polygon","coordinates":[[[-73.9862,40.7570],[-73.9860,40.7570],[-73.9860,40.7572],[-73.9862,40.7572],[-73.9862,40.7570]],[[-73.98615,40.75705],[-73.98605,40.75705],[-73.98605,40.75715],[-73.98615,40.75705]]]}}]}`))
+	f.Add([]byte(`{"features":[{"geometry":{"type":"MultiPolygon","coordinates":[[[[-73.985,40.758],[-73.9848,40.758],[-73.9848,40.7582]]],[[[0,0],[1,0],[1,1]]]]},"properties":{"h":1e308,"g":-1e308}}],"x":[{}]}`))
+	f.Add([]byte(`{"features":[{"geometry":{"type":"Polygon","coordinates":[[[-73.986,40.757],[-73.985,40.758],[-73.985,40.757],[-73.986,40.758]]]}},{"geometry":null},{"geometry":{"type":"Point","coordinates":[1,2]}}]}`))
+	f.Add([]byte(`{"features":[`))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) > 1<<12 {
+			return
+		}
+		fps, rep, err := ReadFootprints(bytes.NewReader(data), FootprintOptions{
+			Bounds:          Bounds{South: 40.7, West: -74.1, North: 40.8, East: -73.9},
+			HeightAttribute: "h", HeightUnit: Feet, GroundAttribute: "g", IDAttribute: "id", MaxFootprints: 64,
+		})
+		if err != nil {
+			return
+		}
+		if rep.Kept != len(fps) {
+			t.Fatalf("report keeps %d, got %d", rep.Kept, len(fps))
+		}
+		d, err := BuildDistrict(fps, DistrictOptions{
+			Origin: Geodetic{Lat: 40.757, Lon: -73.9862, Height: -20}, GeoidOffset: -32, MaxTriangles: 200, CellSize: 100,
+		})
+		if err != nil {
+			t.Fatalf("build: %v", err)
+		}
+		if d.Report.Triangles > 200 {
+			t.Fatalf("%d triangles over a budget of 200", d.Report.Triangles)
+		}
+		for _, c := range d.Cells {
+			if len(c.Rise) != len(c.Mesh.Vertices) || len(c.Mesh.Indices)%3 != 0 {
+				t.Fatalf("cell %s is malformed", c.Name)
+			}
+			for _, i := range c.Mesh.Indices {
+				if int(i) >= len(c.Mesh.Vertices) {
+					t.Fatalf("cell %s: index out of range", c.Name)
+				}
+			}
+			for _, v := range c.Mesh.Vertices {
+				if p := v.Position; math.IsNaN(p.X+p.Y+p.Z) || math.IsInf(p.X+p.Y+p.Z, 0) {
+					t.Fatalf("cell %s: position %v", c.Name, p)
+				}
+			}
+		}
+	})
+}
