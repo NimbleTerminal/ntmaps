@@ -3,9 +3,11 @@ package tile
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -134,5 +136,28 @@ func TestProviderAnonymousCrossOriginRedirectAllowedWhileBearerRefused(t *testin
 	}
 	if _, err := authed.Tile(context.Background(), ID{Z: 1, X: 0, Y: 0}); err == nil {
 		t.Fatal("authenticated cross-origin redirect should be refused")
+	}
+}
+
+func TestTileURLBBox(t *testing.T) {
+	p := Provider{Name: "wms", URL: "https://a.example/wms?REQUEST=GetMap&CRS=EPSG:3857&BBOX={bbox}&WIDTH=256&HEIGHT=256"}
+	if got, want := p.TileURL(0, 0, 0), "https://a.example/wms?REQUEST=GetMap&CRS=EPSG:3857&BBOX=-20037508.342789,-20037508.342789,20037508.342789,20037508.342789&WIDTH=256&HEIGHT=256"; got != want {
+		t.Fatalf("zoom 0:\n%s\nwant\n%s", got, want)
+	}
+	// The northwest quarter: y runs south, the box's y runs north.
+	if got := (Provider{URL: "{bbox}"}).TileURL(1, 0, 0); got != "-20037508.342789,0.000000,0.000000,20037508.342789" {
+		t.Fatalf("zoom 1: %s", got)
+	}
+	// A tile's box matches its corners' coordinates.
+	const z, x, y = 17, 38596, 49257
+	var minx, miny, maxx, maxy float64
+	if _, err := fmt.Sscanf((Provider{URL: "{bbox}"}).TileURL(z, x, y), "%f,%f,%f,%f", &minx, &miny, &maxx, &maxy); err != nil {
+		t.Fatal(err)
+	}
+	lat, lon := Unproject(float64(x*256), float64(y*256), z, 256)
+	wantX := lon * math.Pi / 180 * 6378137
+	wantY := math.Log(math.Tan(math.Pi/4+lat*math.Pi/360)) * 6378137
+	if math.Abs(minx-wantX) > 1e-3 || math.Abs(maxy-wantY) > 1e-3 || math.Abs((maxx-minx)-(maxy-miny)) > 1e-5 || maxx <= minx {
+		t.Errorf("box %v %v %v %v, want the northwest corner at %v, %v", minx, miny, maxx, maxy, wantX, wantY)
 	}
 }

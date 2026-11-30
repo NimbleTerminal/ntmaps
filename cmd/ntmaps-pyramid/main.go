@@ -171,6 +171,7 @@ func runBake(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	e := env{dir: filepath.Dir(fs.Arg(0)), userAgent: j.Fetch.UserAgent, cacheDir: *cacheDir}
 	job := pyramid.Job{
 		Plan:     j.Plan,
+		Missing:  j.Missing,
 		Encode:   j.Encode,
 		Overview: j.Overview,
 		Output:   j.Output,
@@ -219,6 +220,12 @@ func runBake(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	for _, src := range res.Provenance.Sources {
 		fmt.Fprintf(stdout, "%s  %s  %d tiles\n", src.Role, src.Name, src.Supplied.Tiles)
 	}
+	if n := len(res.Provenance.Overzoomed); n > 0 {
+		fmt.Fprintf(stdout, "overzoomed  %d tiles no source had, enlarged from shallower ones (listed in the provenance file)\n", n)
+	}
+	if n := len(res.Provenance.Skipped); n > 0 {
+		fmt.Fprintf(stdout, "skipped  %d tiles no source had (listed in the provenance file)\n", n)
+	}
 	fmt.Fprintf(stdout, "provenance  %s\n", prov)
 	return nil
 }
@@ -239,6 +246,6 @@ func runCheck(args []string, stdout, stderr io.Writer) error {
 	for _, o := range p.Outputs {
 		fmt.Fprintf(stdout, "ok  %s  %s  %d bytes  sha256 %s\n", o.Role, o.File, o.Bytes, o.SHA256)
 	}
-	fmt.Fprintf(stdout, "ok  %d tiles, every one present; made by %s\n", p.Tiles.Tiles, p.Tool)
+	fmt.Fprintf(stdout, "ok  %d tiles planned, %d skipped, %d overzoomed, the rest present; made by %s\n", p.Tiles.Tiles, len(p.Skipped), len(p.Overzoomed), p.Tool)
 	return nil
 }

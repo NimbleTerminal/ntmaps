@@ -15,6 +15,7 @@ import (
 	"image/color"
 	_ "image/jpeg" // tile servers return PNG, JPEG or WebP
 	_ "image/png"
+	"math"
 
 	_ "golang.org/x/image/webp"
 	"io"
@@ -156,7 +157,10 @@ func Decode(data []byte) (image.Image, error) {
 // Provider is a Source backed by an XYZ tile server.
 //
 // URL is a template with {z}, {x}, {y}, and optionally {s} for a shard
-// chosen round-robin from Shards. An empty URL is a valid "no tiles"
+// chosen round-robin from Shards. {bbox} is the tile's box in Web Mercator
+// meters as minx,miny,maxx,maxy, for services that draw any box on
+// request: a WMS GetMap with CRS=EPSG:3857 and the tile size as WIDTH and
+// HEIGHT, or an ArcGIS export. An empty URL is a valid "no tiles"
 // provider.
 type Provider struct {
 	Name        string
@@ -203,13 +207,26 @@ func (p Provider) TileURL(z, x, y int) string {
 	if !p.Valid() {
 		return ""
 	}
-	r := strings.NewReplacer(
+	pairs := []string{
 		"{z}", strconv.Itoa(z),
 		"{x}", strconv.Itoa(x),
 		"{y}", strconv.Itoa(y),
 		"{s}", p.shard(x, y),
-	)
-	return r.Replace(p.URL)
+	}
+	if strings.Contains(p.URL, "{bbox}") {
+		pairs = append(pairs, "{bbox}", mercatorBBox(z, x, y))
+	}
+	return strings.NewReplacer(pairs...).Replace(p.URL)
+}
+
+// mercatorBBox is a tile's box in Web Mercator meters (EPSG:3857) as
+// "minx,miny,maxx,maxy", which is how a WMS GetMap request or an ArcGIS
+// export asks for one tile's worth of map.
+func mercatorBBox(z, x, y int) string {
+	const half = math.Pi * 6378137
+	size := 2 * half / math.Exp2(float64(z))
+	f := func(v float64) string { return strconv.FormatFloat(v, 'f', 6, 64) }
+	return f(-half+float64(x)*size) + "," + f(half-float64(y+1)*size) + "," + f(-half+float64(x+1)*size) + "," + f(half-float64(y)*size)
 }
 
 func (p Provider) shard(x, y int) string {

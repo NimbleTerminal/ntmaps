@@ -26,13 +26,16 @@ const maxJobBytes = 1 << 20
 // jobFile is the JSON a bake is described in. Relative paths in it are
 // relative to the file.
 type jobFile struct {
-	Plan      pyramid.Plan      `json:"plan"`
-	Source    sourceSpec        `json:"source"`
-	Fallbacks []sourceSpec      `json:"fallbacks,omitempty"`
-	Encode    *pyramid.Encode   `json:"encode,omitempty"`
-	Overview  *pyramid.Overview `json:"overview,omitempty"`
-	Output    string            `json:"output,omitempty"`
-	Fetch     fetchSpec         `json:"fetch,omitempty"`
+	Plan      pyramid.Plan `json:"plan"`
+	Source    sourceSpec   `json:"source"`
+	Fallbacks []sourceSpec `json:"fallbacks,omitempty"`
+	// Missing is what to do about a tile no source has: "error" (the
+	// default), "overzoom" or "skip".
+	Missing  pyramid.Missing   `json:"missing,omitempty"`
+	Encode   *pyramid.Encode   `json:"encode,omitempty"`
+	Overview *pyramid.Overview `json:"overview,omitempty"`
+	Output   string            `json:"output,omitempty"`
+	Fetch    fetchSpec         `json:"fetch,omitempty"`
 }
 
 type fetchSpec struct {
@@ -50,7 +53,9 @@ type sourceSpec struct {
 	// or "latlon".
 	Kind string `json:"kind"`
 
-	// URL is, by kind: an XYZ template with {z}, {x}, {y}; a WMTS
+	// URL is, by kind: an XYZ template with {z}, {x}, {y}, or with {bbox}
+	// (the tile's Web Mercator box) for a WMS GetMap or ArcGIS export
+	// address; a WMTS
 	// capabilities address or a tile template with {TileMatrix},
 	// {TileRow}, {TileCol}; an OGC API tileset address; a PMTiles file
 	// path or address; for latlon, a template with {z} for the level,
@@ -120,6 +125,11 @@ func parseJob(data []byte) (jobFile, error) {
 	if err := j.Plan.Validate(); err != nil {
 		return jobFile{}, fmt.Errorf("%w: %v", errJob, err)
 	}
+	switch j.Missing {
+	case "", pyramid.MissingError, pyramid.MissingOverzoom, pyramid.MissingSkip:
+	default:
+		return jobFile{}, fmt.Errorf("%w: missing %q (want error, overzoom or skip)", errJob, string(j.Missing))
+	}
 	names := map[string]bool{}
 	for i, s := range append([]sourceSpec{j.Source}, j.Fallbacks...) {
 		what := "source"
@@ -158,9 +168,12 @@ func (s sourceSpec) validate() error {
 		if err := need("a url", s.URL); err != nil {
 			return err
 		}
+		if strings.Contains(s.URL, "{bbox}") {
+			break // a WMS GetMap or export address, asked by box
+		}
 		for _, v := range []string{"{z}", "{x}", "{y}"} {
 			if !strings.Contains(s.URL, v) {
-				return fmt.Errorf("an xyz url needs %s", v)
+				return fmt.Errorf("an xyz url needs %s, or {bbox}", v)
 			}
 		}
 	case "wmts", "ogc-tiles", "pmtiles":

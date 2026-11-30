@@ -94,7 +94,7 @@ func TestPlanBakeCheckFromATileServer(t *testing.T) {
 	first := calls.Load()
 	prov := filepath.Join(outDir, "midtown.provenance.json")
 	code, out, errOut = cli(t, "check", prov)
-	if code != 0 || !strings.Contains(out, "ok  48 tiles") {
+	if code != 0 || !strings.Contains(out, "ok  48 tiles planned, 0 skipped") {
 		t.Fatalf("check: code %d\n%s%s", code, out, errOut)
 	}
 	record, _ := os.ReadFile(prov)
@@ -164,7 +164,7 @@ func TestBakeFromPicturesAndVectors(t *testing.T) {
 		if code, o, e := cli(t, "bake", "-quiet", "-no-cache", "-o", out, job); code != 0 {
 			t.Fatalf("%s: code %d\n%s%s", name, code, o, e)
 		}
-		if code, o, e := cli(t, "check", filepath.Join(out, name+".provenance.json")); code != 0 || !strings.Contains(o, "ok  53 tiles") {
+		if code, o, e := cli(t, "check", filepath.Join(out, name+".provenance.json")); code != 0 || !strings.Contains(o, "ok  53 tiles planned") {
 			t.Fatalf("%s check: code %d\n%s%s", name, code, o, e)
 		}
 	}
@@ -209,6 +209,7 @@ func TestParseJob(t *testing.T) {
 		`{` + plan + `,"source":{"name":"a","kind":"pmtiles","url":"world.pmtiles"}}`,
 		`{` + plan + `,"source":{"name":"a","kind":"raster","pictures":[{"path":"a.png"},{"path":"b.png","south":0,"west":0,"north":10,"east":10}],"keep":2}}`,
 		`{` + plan + `,"source":{"name":"a","kind":"vector","style_file":"style.json"}}`,
+		`{` + plan + `,"source":{"name":"a","kind":"xyz","url":"https://example.test/wms?REQUEST=GetMap&BBOX={bbox}"},"missing":"overzoom"}`,
 		`{` + plan + `,"source":{"name":"a","kind":"latlon","url":"https://example.test/{z}/{y}/{x}.jpg","grid":{"span":288,"max_level":8,"tile_size":512}}}`,
 		`{` + plan + `,"source":{"name":"a","kind":"xyz","url":"u/{z}/{x}/{y}"},"fallbacks":[{"name":"b","kind":"pmtiles","url":"b.pmtiles"}],
 			"encode":{"format":"jpeg","quality":80},"overview":{"width":2048,"height":1024},"output":"x.pmtiles","fetch":{"concurrency":3,"rate":5,"retries":2}}`,
@@ -226,6 +227,7 @@ func TestParseJob(t *testing.T) {
 		`{` + plan + `,"source":{"name":"a","kind":"xyz"}}`,
 		`{` + plan + `,"source":{"name":"a","kind":"xyz","url":"u/{z}/{x}"}}`,
 		`{` + plan + `,"source":{"name":"a","kind":"wmts"}}`,
+		`{` + plan + `,"source":{"name":"a","kind":"pmtiles","url":"a.pmtiles"},"missing":"guess"}`,
 		`{` + plan + `,"source":{"name":"a","kind":"raster"}}`,
 		`{` + plan + `,"source":{"name":"a","kind":"raster","pictures":[{}]}}`,
 		`{` + plan + `,"source":{"name":"a","kind":"vector"}}`,
