@@ -178,7 +178,7 @@ archive size limits and directory cache. It does not implement `tile.Source` (no
 archives. Remote reads require HTTP 206 and reject other statuses before reading
 their response bodies.
 
-Raster archives with uncompressed or gzip directories and PNG, JPEG or WebP tiles are supported (not AVIF), at the size of their tiles (the header does not say; `Options.TileSize` overrides); the attribution comes from the archive metadata. Try it with `./bin/ntmaps-mapview -pmtiles city.pmtiles`. `tile.FirstOf(archive, tile.OpenStreetMap())` puts an archive in front of an online provider, which is how the explorer serves its bundled Flatiron tiles offline. `pmtiles.Write` and the `internal/tools/pmtiles-fetch` tool build an archive for a small area from any XYZ provider; the download tool requires `-url` for a provider that permits offline downloads. OSMF tile servers prohibit archive building and prefetching.
+Raster archives with uncompressed or gzip directories and PNG, JPEG or WebP tiles are supported (not AVIF), at the size of their tiles (the header does not say; `Options.TileSize` overrides); the attribution comes from the archive metadata. Try it with `./bin/ntmaps-mapview -pmtiles city.pmtiles`. `tile.FirstOf(archive, tile.OpenStreetMap())` puts an archive in front of an online provider, which is how the explorer serves its bundled Flatiron tiles offline. `pmtiles.Write` builds an archive, and [`ntmaps-pyramid`](#baking-an-offline-tile-pyramid) bakes one from any source with a provenance file. OSMF tile servers prohibit archive building and prefetching.
 
 Archive reads default to 16 MiB for each directory/metadata document and 8 MiB
 for each tile, both stored and decompressed. `pmtiles.Options.MaxDirectoryBytes`
@@ -243,6 +243,79 @@ Native tiles use memory and persistent disk caches; browser tiles use memory
 and the browser HTTP cache. Explorer also ships bundled Flatiron tiles and
 caches its 3D neighborhoods. Geocoding caching is handled by the selected
 service; no performance or cache-hit guarantee is assumed.
+
+## Baking an offline tile pyramid
+
+`tile/pyramid` and the `ntmaps-pyramid` command bake a PMTiles archive for offline use from any `tile.DataSource`, with a provenance file that a later `check` verifies without a network.
+
+**You are responsible for the terms of the service you point this at.** Many public tile servers forbid bulk downloads. The defaults are gentle (two requests at a time, two a second, the ntmaps user agent), but gentle is not the same as permitted. The tool carries the attribution and terms text you give it into its outputs; it does not read or judge them.
+
+```sh
+go install nimbleterminal.dev/ntmaps/cmd/ntmaps-pyramid@latest
+ntmaps-pyramid plan  job.json                 # tile count per zoom and a size estimate; fetches nothing
+ntmaps-pyramid bake  -o out job.json          # archive, overview and provenance file
+ntmaps-pyramid check out/city.provenance.json # offline: hashes, and every planned tile present
+```
+
+A job is JSON; unknown members are errors and relative paths are relative to the file:
+
+```json
+{
+  "plan": {
+    "name": "city",
+    "focus": {"lat": 0.0, "lon": 0.0, "min_zoom": 9, "max_zoom": 17, "span": 4},
+    "boxes": [{"south": -1, "west": -1, "north": 1, "east": 1, "min_zoom": 0, "max_zoom": 6}]
+  },
+  "source": {"name": "ortho", "kind": "wmts", "url": "https://example.test/WMTSCapabilities.xml",
+             "layer": "ortho", "date": "2024", "attribution": "…", "terms": "…"},
+  "fallbacks": [],
+  "encode": {"format": "jpeg", "quality": 85},
+  "overview": {"width": 2048, "height": 1024},
+  "fetch": {"concurrency": 2, "rate": 2, "retries": 4}
+}
+```
+
+- **Plan.** A `focus` keeps a `span` by `span` block of tiles (default 4) around one point at every zoom, so each level covers half the width of the one above: all that a camera falling toward the point sees. `boxes` keep plain areas at zoom ranges; west greater than east crosses the date line. A plan is limited to `max_tiles` (default 100,000, at most 250,000), because the archive is assembled in memory.
+- **No silent substitution.** A tile the source cannot supply fails the bake. Only sources listed under `fallbacks` are ever tried instead, and the provenance file names every tile each one supplied.
+- **Resumable.** Tiles are fetched through the [disk tile cache](#disk-tile-cache) (`-cache`), with retries and backoff; a second run asks the server only for what is missing.
+- **Deterministic.** The same job over the same source bytes gives byte-identical files, with one Go toolchain (the JPEG and PNG encoders are Go's). The provenance file has no timestamp for that reason; a source's `date` is where you say when its data is from.
+- **Encoding.** Without `encode`, tiles are stored as the source sent them and must all be one format. With it they become JPEG or PNG; a tile already in that format is kept byte for byte unless `"always": true`. WebP tiles pass through; nothing here writes WebP.
+- **Overview.** A whole-Earth picture in plain latitude and longitude for a globe. Sources that hold the polar caps (`raster`, `vector`) draw them; for tile services the row at the Web Mercator limit, about 85 degrees, is repeated to the pole.
+
+Source kinds:
+
+| `kind` | What it reads |
+| --- | --- |
+| `xyz` | `url` template with `{z}`, `{x}`, `{y}` |
+| `wmts` | `url` of a capabilities document, or a tile template with `{TileMatrix}`, `{TileRow}`, `{TileCol}`; `layer`, `style`, `tile_matrix_set`, `format`, `dimensions` |
+| `ogc-tiles` | `url` of an OGC API tileset |
+| `pmtiles` | `url`: a file path or an address |
+| `raster` | `pictures`: large pictures on disk in plain latitude and longitude (`tile/rasterfile`) |
+| `vector` | `style_file`: GeoJSON drawn with a style (`tile/vectordraw`) |
+| `latlon` | a latitude and longitude tile grid resampled to Web Mercator (`tile/latlongrid`): `url` with `{z}` level, `{x}` column, `{y}` row, and `grid` |
+
+`tile.WMTS` and `tile.OGCTiles` serve Web Mercator grids only: a matrix set in EPSG:3857 or EPSG:900913, or named GoogleMapsCompatible or WebMercatorQuad, with square power-of-two matrices. Anything else is `tile.ErrUnsupportedCRS`. For a service that publishes only a latitude and longitude grid (EPSG:4326, CRS:84), describe the grid to `latlon`: `"grid": {"span": 180, "max_level": 12}` is the OGC WorldCRS84Quad grid, and NASA GIBS uses `"span": 288`.
+
+**Pictures on disk** (`tile/rasterfile`). One picture of the whole Earth, a picture with `south`/`west`/`north`/`east`, or several that tile together without overlapping; PNG, JPEG or TIFF. Tiles are averaged where the picture is shrunk and interpolated where it is enlarged, and wrap at the date line. Go decodes a whole picture into memory, so that is the cost: while in use a picture takes its decoded size (4 bytes a pixel for most PNG and TIFF, about 1.5 for a typical JPEG) plus 0.42 bytes a pixel, so roughly 0.5 GB for a 21,600 by 10,800 JPEG and 2 GB for a 21,600 by 21,600 PNG. Only `keep` pictures (default 1) are held like that at once, however many the source has; each picture that has been read also keeps 0.08 bytes a pixel of reduced copies, from which tiles that shrink it sixteen times or more are drawn. A picture over 2^30 pixels is refused. Decoding is the slow part, so raise `keep` if memory allows.
+
+**Styled vectors** (`tile/vectordraw`). A style is plain data with no expressions:
+
+```json
+{
+  "background": "#0b1d2e",
+  "layers": [
+    {"file": "land.geojson", "fill": "#24402b"},
+    {"file": "coast.geojson", "stroke": "#9fb8c8", "width": 1},
+    {"file": "places.geojson",
+     "filter": {"attribute": "POP_MAX", "min": 100000},
+     "point": {"color": "#ffe9a8", "radius": 1,
+               "scale": {"attribute": "POP_MAX", "type": "sqrt", "domain": [100000, 20000000],
+                         "radius": [0.6, 4], "brightness": [0.4, 1]}}}
+  ]
+}
+```
+
+Layers draw in order. `fill` colors polygons, `stroke` and `width` (pixels) draw lines and polygon outlines, `point` draws discs. A `filter` keeps features whose attribute `equals` a value or lies between `min` and `max`. A `scale` places a numeric attribute in its `domain` on a `linear`, `sqrt` or `log` scale to pick a radius, a brightness (opacity, 0 to 1), or both. `min_zoom` and `max_zoom` limit a layer. Shapes are antialiased by exact area coverage, simplified to a quarter pixel at each zoom, and drawn identically by every tile they touch, so tiles join without a seam, including across the date line. Files are read through `geodata.ReadGeoJSON` and its limits (64 MB, a million positions, 100,000 features by default).
 
 ## Render modes
 
