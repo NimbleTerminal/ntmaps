@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- Add `city.BuildDistrict`, `city.ReadFootprints`, `city.DatasetFootprints`
+  and the `ntmaps-district` command: a district of flat-roofed buildings as
+  one glb in a true east, north, up frame at a caller-given origin, with
+  ellipsoidal heights (a geoid offset, one number or a function, is applied
+  to source elevations), one mesh per grid square, a triangle budget met by
+  simplifying outlines and then dropping the smallest buildings, and a report
+  of both. Footprints are GeoJSON polygons decoded as a stream and filtered
+  to the bounds, with caller-named height and ground attributes and units;
+  OpenStreetMap remains the fallback. `bake.EncodeDistrict` writes the glb
+  (attribution in `asset.copyright`, a per-vertex `_RISE` attribute from 0 at
+  the base to 1 at the roof) and a JSON sidecar stating the origin, the frame
+  and its mapping onto glTF's axes, and the datums.
+- Move glb and OGC 3D Tiles baking (`WriteGLB`, `EncodeGLB`, `Bake3DTiles`,
+  `Write3DTiles`, `TilesetOptions`, the building colors and street ribbons)
+  from `examples/internal/cityview` into the importable `city/bake`; the
+  examples use it through aliases. `bake.EncodeParts` and `bake.Part` write
+  any meshes as a glb, with an optional float vertex attribute.
 - Add a zero-dependency Mapbox Vector Tile 2.1 wire decoder/encoder and offline
   `city.Dataset` extractor to `tile/pmtiles` (`DecodeMVT`, `DecodeMVTWithLimits`,
   `EncodeMVT`, `MVTProject`, `RawArchive.ReadMVT`, `RawArchive.ExtractCity`, and

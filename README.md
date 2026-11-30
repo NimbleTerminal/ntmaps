@@ -244,6 +244,27 @@ and the browser HTTP cache. Explorer also ships bundled Flatiron tiles and
 caches its 3D neighborhoods. Geocoding caching is handled by the selected
 service; no performance or cache-hit guarantee is assumed.
 
+## Baking a district of buildings
+
+`city.BuildDistrict` and the `ntmaps-district` command turn building footprints into one glb of flat-roofed blocks for a fly-over: a few square kilometers, on the order of ten thousand buildings, merged into one mesh per grid square so a renderer can cull them.
+
+```sh
+go install nimbleterminal.dev/ntmaps/cmd/ntmaps-district@latest
+ntmaps-district -footprints buildings.geojson \
+    -bounds south,west,north,east -origin lat,lon,height \
+    -height-attr ROOF -height-unit ft -ground-attr GROUND -ground-unit ft \
+    -geoid-offset -32.6 -vertical-datum NAVD88 \
+    -max-triangles 400000 -attribution "…" -o district.glb
+```
+
+- **Footprints.** `city.ReadFootprints` reads GeoJSON polygons one feature at a time and keeps those touching the bounds, so a citywide file far over `city.MaxSourceBytes` is fine. You name the attributes holding the roof height above ground and the ground elevation, and their units (`m`, `ft`, `ftUS`); nothing in the code knows a publisher's schema. Without `-footprints`, buildings come from OpenStreetMap data (`-osm file`, or `-overpass` to fetch the bounds), through `city.DatasetFootprints`.
+- **Frame.** Positions are meters east, north and up from the origin you give as latitude, longitude and height above the WGS84 ellipsoid: `city.ENU{Origin}.Project` of each point, so the ground curves away from the plane with distance (0.5 m at 2.5 km). In the glb, glTF's x is east, y is up and z is south.
+- **Datums.** Every height in the output is ellipsoidal. Source elevations are usually above a geoid, so `-geoid-offset` (or `DistrictOptions.Geoid`, a function of place) is the geoid's height above the ellipsoid there and is added to them: about -32 m in New York, +45 m in Paris.
+- **Budget.** Over `-max-triangles`, outlines are simplified by up to 4 m and then the buildings of least volume are dropped. The report says how far it went, and lists footprints that could not be built.
+- **Outputs.** The glb has a node and mesh per grid square (`-cell`, default 500 m), vertex colors, no textures, the attribution in `asset.copyright`, and a per-vertex `_RISE` attribute that is 0 at a building's base and 1 at its roof. `<name>.district.json` beside it records the origin, the frame and how it maps onto glTF's axes, the source's vertical datum, the offset applied, the attribution, the cells and the report; the same record is the glb scene's `extras`. Both files are deterministic.
+
+The glb and 3D Tiles writers the city viewer uses (`WriteGLB`, `EncodeGLB`, `Bake3DTiles`, `Write3DTiles`) now live in `city/bake`, where any program can import them. `city.BuildOptions` already takes `MaxBuildings`, `MaxRoads` and `MaxTriangles` for scenes larger than the neighborhood defaults.
+
 ## Render modes
 
 | Mode | What it does | Where it works |
