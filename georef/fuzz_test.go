@@ -1,9 +1,12 @@
 package georef
 
 import (
+	"bytes"
 	"encoding/json"
 	"math"
 	"testing"
+
+	"nimbleterminal.dev/ntmaps/city"
 )
 
 // jsonRaw encodes a transform without validating it.
@@ -39,5 +42,29 @@ func FuzzParse(f *testing.F) {
 			t.Fatalf("a valid transform mapped a point to %v", p)
 		}
 		_, _ = tr.Geodetic([3]float64{1, -2, 3})
+	})
+}
+
+// FuzzReadPairs feeds arbitrary text to the pairs reader and solves from
+// whatever it accepts: an error or a transform, never a panic.
+func FuzzReadPairs(f *testing.F) {
+	f.Add([]byte("# x y z lat lon h\n0 0 0 40.757 -73.9862 -17\n100,0,0, 40.757, -73.985, -17\n0\t100\t0\t40.758\t-73.9862\t-17 # north\n"))
+	f.Add([]byte("1 2 3 4 5\n"))
+	f.Add([]byte("1 2 3 91 0 0\n1e400 0 0 0 0 0\n"))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) > 1<<12 {
+			return
+		}
+		pairs, err := ReadPairs(bytes.NewReader(data))
+		if err != nil {
+			return
+		}
+		tr, err := Solve(pairs, city.Geodetic{Lat: 40.757, Lon: -73.9862})
+		if err != nil {
+			return
+		}
+		if err := tr.Validate(); err != nil {
+			t.Fatalf("a solved transform does not validate: %v", err)
+		}
 	})
 }

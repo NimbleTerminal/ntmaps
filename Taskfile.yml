@@ -85,11 +85,17 @@ tasks:
     desc: 'Build all the things'
     deps:
       - build-examples
+      - build-cmds
+
+  build-cmds:
+    desc: 'Build the commands'
+    cmds:
+      - go build -mod=readonly -o bin/ntmaps-georef ./cmd/ntmaps-georef
 
   clean:
     desc: 'Clean built examples'
     cmds:
-      - rm -f bin/ntmaps-mapview bin/ntmaps-mapview3d bin/ntmaps-cityview3d bin/ntmaps-tiles3dview bin/ntmaps-explorer
+      - rm -f bin/ntmaps-mapview bin/ntmaps-mapview3d bin/ntmaps-cityview3d bin/ntmaps-tiles3dview bin/ntmaps-explorer bin/ntmaps-georef
       - rm -rf .task
 
 ###############################################################################

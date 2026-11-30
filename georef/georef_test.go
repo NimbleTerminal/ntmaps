@@ -318,3 +318,28 @@ func TestParseRejects(t *testing.T) {
 		t.Error("geodetic of an infinite point")
 	}
 }
+
+func TestReadPairs(t *testing.T) {
+	pairs, err := ReadPairs(strings.NewReader("# header\n\n1 2 3 40.75 -73.98 10\r\n4,5,6,40.76,-73.97,11 # note\n\t7\t8\t9\t40.77\t-73.96\t12\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pairs) != 3 || pairs[1].Local != [3]float64{4, 5, 6} || pairs[2].Geodetic != (city.Geodetic{Lat: 40.77, Lon: -73.96, Height: 12}) {
+		t.Errorf("pairs %+v", pairs)
+	}
+	for name, text := range map[string]string{
+		"five":      "1 2 3 4 5\n",
+		"seven":     "1 2 3 4 5 6 7\n",
+		"word":      "1 2 x 4 5 6\n",
+		"infinite":  "1 2 1e999 4 5 6\n",
+		"nan":       "1 2 NaN 4 5 6\n",
+		"off earth": "1 2 3 95 0 0\n",
+	} {
+		if _, err := ReadPairs(strings.NewReader(text)); err == nil || !strings.Contains(err.Error(), "line 1") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if pairs, err := ReadPairs(strings.NewReader("")); err != nil || len(pairs) != 0 {
+		t.Errorf("empty: %v %v", pairs, err)
+	}
+}
