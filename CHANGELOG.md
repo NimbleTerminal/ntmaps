@@ -2,6 +2,44 @@
 
 ## Unreleased
 
+- Add `tile/pyramid` and the `ntmaps-pyramid` command (`plan`, `bake`,
+  `check`) for baking offline PMTiles archives from any `tile.DataSource`: a
+  `Plan` keeps a focus pyramid (an N by N block of tiles around one point at
+  every zoom), boxes at zoom ranges, or both; fetching has bounded
+  concurrency, a rate limit, retries with backoff, and resumes through the
+  disk cache; a tile the source cannot supply is an error unless a fallback
+  source is declared, and the JSON provenance file records the plan, each
+  source's attribution and terms as given, the tiles each fallback supplied,
+  and the SHA-256 of every output. `Check` verifies an archive against it
+  offline. Optional JPEG or PNG re-encoding and a whole-Earth latitude and
+  longitude overview image. Output is byte-identical for the same job and
+  source bytes. A tile every source reports it does not have fails the bake
+  by default; `Job.Missing` declares `overzoom` (enlarge the nearest
+  shallower tile of a declared source) or `skip` instead, and the provenance
+  file lists each such tile. This replaces `internal/tools/pmtiles-fetch`.
+- Add `tile/pyramid/webp`, which lets a bake write WebP tiles through
+  `github.com/gen2brain/webp` (a new dependency of the module, with no cgo;
+  build with `-tags nodynamic` for output that does not depend on an
+  installed libwebp), and `pyramid.RegisterEncoder`.
+- Add a `{bbox}` placeholder to `tile.Provider` URL templates: the tile's box
+  in Web Mercator meters, for WMS `GetMap` and ArcGIS `export` services.
+- `internal/tools/notices` now also covers the root module's commands, and
+  the libwebp license bundled in `github.com/gen2brain/webp`.
+- Add `tile/rasterfile`: large latitude and longitude pictures on disk (one
+  whole-Earth picture, a picture with bounds, or several that tile together)
+  as a `tile.Source`, holding one decoded picture at a time by default.
+- Add `tile/vectordraw`: GeoJSON polygons, lines and points drawn into tiles
+  from a plain-data style (ordered layers, attribute filters, fill, stroke,
+  and points sized or dimmed by a numeric attribute on a linear, square-root
+  or log scale), antialiased by exact coverage, simplified per zoom, and
+  seamless across tile edges and the date line.
+- Add `tile/latlongrid`: a latitude and longitude tile grid (EPSG:4326,
+  CRS:84), which `tile.WMTS` refuses, resampled into Web Mercator tiles.
+- Add `tile/resample`, the shared averaging and interpolating sampler behind
+  the three.
+- Add `Loader.FetchData` and `Loader.CachedData`, a tile's encoded bytes
+  through the disk cache, and `geodata.Limits.Attributes`, which keeps each
+  GeoJSON feature's scalar properties in `Feature.Attributes`.
 - Add a zero-dependency Mapbox Vector Tile 2.1 wire decoder/encoder and offline
   `city.Dataset` extractor to `tile/pmtiles` (`DecodeMVT`, `DecodeMVTWithLimits`,
   `EncodeMVT`, `MVTProject`, `RawArchive.ReadMVT`, `RawArchive.ExtractCity`, and

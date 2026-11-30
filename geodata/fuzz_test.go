@@ -12,7 +12,7 @@ import (
 
 // fuzzLimits keep one input cheap on a shared fuzzing host while leaving
 // room for the limits themselves to be exercised.
-var fuzzLimits = Limits{Bytes: 1 << 20, Points: 20_000, Features: 2_000}
+var fuzzLimits = Limits{Bytes: 1 << 20, Points: 20_000, Features: 2_000, Attributes: true}
 
 func seedFile(f *testing.F, name string) {
 	data, err := os.ReadFile("testdata/" + name)

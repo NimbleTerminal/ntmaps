@@ -160,3 +160,30 @@ func TestEmptyButValid(t *testing.T) {
 		}
 	}
 }
+
+func TestGeoJSONAttributes(t *testing.T) {
+	const doc = `{"type":"FeatureCollection","features":[
+		{"type":"Feature","properties":{"name":"Town","POP_MAX":12345.5,"capital":true,"kind":"city","tags":["a"],"nested":{"x":1},"none":null,"big":1e999},
+		 "geometry":{"type":"Point","coordinates":[1,2]}},
+		{"type":"Feature","properties":null,"geometry":{"type":"Point","coordinates":[3,4]}}]}`
+	d, err := ReadGeoJSON(strings.NewReader(doc), Limits{Attributes: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := d.Features[0].Attributes
+	if a["POP_MAX"] != 12345.5 || a["capital"] != true || a["kind"] != "city" || a["name"] != "Town" {
+		t.Errorf("attributes %v", a)
+	}
+	for _, dropped := range []string{"tags", "nested", "none", "big"} {
+		if _, ok := a[dropped]; ok {
+			t.Errorf("kept %q", dropped)
+		}
+	}
+	if d.Features[1].Attributes != nil {
+		t.Errorf("null properties: %v", d.Features[1].Attributes)
+	}
+	plain, err := ReadGeoJSON(strings.NewReader(doc), Limits{})
+	if err != nil || plain.Features[0].Attributes != nil || plain.Features[0].Name != "Town" {
+		t.Errorf("attributes kept without being asked for: %v %v", plain.Features, err)
+	}
+}

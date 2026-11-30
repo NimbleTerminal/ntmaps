@@ -26,6 +26,11 @@ type Feature struct {
 	Places []ntmaps.Point     // points, each drawn as a marker
 	Lines  [][]ntmaps.Point   // lines: tracks, routes, LineStrings
 	Areas  [][][]ntmaps.Point // polygons: the outer ring, then any holes, each closed
+
+	// Attributes are the GeoJSON properties that are a string, a number
+	// (as float64) or a boolean, kept only when Limits.Attributes asks.
+	// Null, array and object properties are dropped.
+	Attributes map[string]any
 }
 
 // Data is what a file holds.
@@ -73,6 +78,11 @@ type Limits struct {
 	Bytes    int64 // the most of the file read
 	Points   int   // positions, across every feature
 	Features int
+
+	// Attributes keeps each GeoJSON feature's scalar properties in
+	// Feature.Attributes. They are skipped by default: a map needs only
+	// the name, and a big file's properties outweigh its geometry.
+	Attributes bool
 }
 
 // DefaultLimits suit a file opened by hand: a long day's GPS track at one
