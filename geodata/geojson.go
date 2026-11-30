@@ -71,6 +71,9 @@ func (b *builder) geoFeature(o object) error {
 	if len(o.Geometry) == 0 || string(o.Geometry) == "null" {
 		return nil
 	}
+	if b.l.Attributes {
+		f.Attributes = attributes(o.Properties)
+	}
 	var g object
 	if err := json.Unmarshal(o.Geometry, &g); err != nil {
 		return fmt.Errorf("geodata: GeoJSON: %w", err)
@@ -90,6 +93,37 @@ func name(props map[string]json.RawMessage) string {
 		}
 	}
 	return ""
+}
+
+// attributes keeps the scalar properties, told apart by their first byte.
+func attributes(props map[string]json.RawMessage) map[string]any {
+	if len(props) == 0 {
+		return nil
+	}
+	out := make(map[string]any, len(props))
+	for key, raw := range props {
+		if len(raw) == 0 {
+			continue
+		}
+		switch c := raw[0]; {
+		case c == '"':
+			var v string
+			if json.Unmarshal(raw, &v) == nil {
+				out[key] = v
+			}
+		case c == 't' || c == 'f':
+			var v bool
+			if json.Unmarshal(raw, &v) == nil {
+				out[key] = v
+			}
+		case c == '-' || (c >= '0' && c <= '9'):
+			var v float64
+			if json.Unmarshal(raw, &v) == nil {
+				out[key] = v
+			}
+		}
+	}
+	return out
 }
 
 // geometry adds a geometry's parts to the feature.
