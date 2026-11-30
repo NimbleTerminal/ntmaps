@@ -17,6 +17,7 @@ type Place struct {
 	Lon         float64 `json:"lon"`
 	Zoom        int     `json:"zoom"`
 	Recommended bool    `json:"recommended,omitempty"`
+	Terrain     bool    `json:"terrain,omitempty"`
 }
 
 // Embedded returns the curated places shipped with the demos.

@@ -2,8 +2,12 @@ package tile
 
 import (
 	"bytes"
+	"context"
 	"image"
+	"image/color"
 	"image/png"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -79,5 +83,56 @@ func TestDecodeRefusesOversizedTiles(t *testing.T) {
 	}
 	if _, err := Decode(buf.Bytes()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestProviderAnonymousCrossOriginRedirectAllowedWhileBearerRefused(t *testing.T) {
+	tilePNG := pngBytes(t, color.RGBA{R: 50, G: 100, B: 150, A: 255})
+	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if auth := r.Header.Get("Authorization"); auth != "" {
+			t.Errorf("unexpected Authorization header on CDN: %q", auth)
+		}
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(tilePNG)
+	}))
+	defer cdn.Close()
+
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, cdn.URL+r.URL.Path, http.StatusFound)
+	}))
+	defer origin.Close()
+
+	anon := Provider{
+		Name:   "anon-redirect",
+		URL:    origin.URL + "/{z}/{x}/{y}.png",
+		Client: origin.Client(),
+	}
+	img, err := anon.Tile(context.Background(), ID{Z: 1, X: 0, Y: 0})
+	if err != nil {
+		t.Fatalf("anonymous cross-origin CDN redirect failed: %v", err)
+	}
+	r, _, _, _ := img.At(0, 0).RGBA()
+	if r>>8 != 50 {
+		t.Fatalf("unexpected redirected pixel r=%d", r>>8)
+	}
+
+	tlsCDN := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(tilePNG)
+	}))
+	defer tlsCDN.Close()
+
+	tlsOrigin := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, tlsCDN.URL+r.URL.Path, http.StatusFound)
+	}))
+	defer tlsOrigin.Close()
+
+	authed := Provider{
+		Name:   "authed-redirect",
+		URL:    tlsOrigin.URL + "/{z}/{x}/{y}.png",
+		Token:  "secret-token",
+		Client: tlsOrigin.Client(),
+	}
+	if _, err := authed.Tile(context.Background(), ID{Z: 1, X: 0, Y: 0}); err == nil {
+		t.Fatal("authenticated cross-origin redirect should be refused")
 	}
 }

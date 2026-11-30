@@ -1,0 +1,484 @@
+package city
+
+import (
+	"errors"
+	"fmt"
+	"image/color"
+	"math"
+	"slices"
+	"sort"
+)
+
+// DistrictOptions configures BuildDistrict.
+type DistrictOptions struct {
+	// Origin is where the local frame sits: latitude, longitude, and
+	// height above the WGS84 ellipsoid. Positions come out in meters
+	// east, north and up from it.
+	Origin Geodetic
+
+	// Geoid converts the source's elevations to ellipsoidal heights: it
+	// returns the height of the source's vertical datum above the
+	// ellipsoid at a place (the geoid undulation: about -32 m in New
+	// York, +45 m in Paris), which is added to every elevation. Nil means
+	// GeoidOffset everywhere, which over a few kilometers is the same to
+	// within centimeters.
+	Geoid       func(Coordinate) float64
+	GeoidOffset float64
+
+	// Ground gives the ground elevation, in the source's datum, for a
+	// footprint without one. Nil, or not ok, means DefaultGround.
+	Ground        func(Coordinate) (meters float64, ok bool)
+	DefaultGround float64
+
+	// DefaultHeight is the height of a footprint without one. Zero means
+	// 10 m.
+	DefaultHeight float64
+
+	// CellSize is the side in meters of the grid squares the buildings
+	// are merged into, one mesh a square, so a renderer can skip squares
+	// out of view. Zero means 500.
+	CellSize float64
+
+	// MaxTriangles is the budget for the whole district. Zero means no
+	// limit. Over budget, outlines are simplified, by up to 4 m, and
+	// then the buildings of least volume are dropped; the Report says
+	// what was done.
+	MaxTriangles int
+
+	// Wall and Roof color the vertices. Zero values mean a light stone
+	// wall and a paler roof.
+	Wall, Roof color.RGBA
+}
+
+// DistrictCell is one grid square's buildings as a single mesh.
+type DistrictCell struct {
+	Name      string // "cell_<x>_<y>"
+	X, Y      int    // the square's column (east) and row (north)
+	Buildings int
+	Mesh      Mesh
+	// Rise has one value per vertex of Mesh: 0 at a building's base and
+	// 1 at its roof. A renderer can grow buildings out of the ground
+	// with it, or shade them by height.
+	Rise []float32
+}
+
+// DistrictReport says what BuildDistrict did with its input.
+type DistrictReport struct {
+	Footprints int `json:"footprints"`
+	Built      int `json:"built"`
+	Triangles  int `json:"triangles"`
+	Vertices   int `json:"vertices"`
+
+	// Tolerance is how far, in meters, outlines were simplified to meet
+	// the budget; SimplifiedAway is how many outline points that removed.
+	Tolerance      float64 `json:"simplify_tolerance_m"`
+	SimplifiedAway int     `json:"outline_points_simplified_away"`
+
+	// DroppedForBudget counts buildings left out to meet the budget, the
+	// smallest by volume first; LargestDropped is the volume in cubic
+	// meters of the biggest of them.
+	DroppedForBudget int     `json:"dropped_for_budget"`
+	LargestDropped   float64 `json:"largest_dropped_volume_m3"`
+
+	// DroppedInvalid counts footprints that could not be built; Issues
+	// names the first hundred and why.
+	DroppedInvalid int     `json:"dropped_invalid"`
+	Issues         []Issue `json:"issues,omitempty"`
+
+	DefaultHeights int `json:"default_heights"` // footprints given DefaultHeight
+	DefaultGrounds int `json:"default_grounds"` // footprints given a ground elevation from Ground or DefaultGround
+
+	// GeoidMin and GeoidMax are the least and greatest offsets applied.
+	GeoidMin float64 `json:"geoid_offset_min_m"`
+	GeoidMax float64 `json:"geoid_offset_max_m"`
+}
+
+// District is a set of flat-roofed buildings in a local east, north, up
+// frame, merged into one mesh per grid square.
+//
+// Positions are true ENU meters from Origin, with heights above the WGS84
+// ellipsoid: X is east, Y is north, Z is up along the ellipsoid's normal
+// at Origin. The ground falls away from that plane with distance (0.5 m
+// at 2.5 km), and positions include it. A point given as latitude,
+// longitude and ellipsoidal height is at ENU{Origin}.Project of it.
+type District struct {
+	Origin   Geodetic
+	CellSize float64
+	Cells    []DistrictCell
+	Min, Max Vec3
+	Report   DistrictReport
+}
+
+// districtBuilding is a footprint ready to mesh.
+type districtBuilding struct {
+	id          string
+	outer       []Vec3 // counterclockwise, on the tangent plane at height 0
+	holes       [][]Vec3
+	base, top   float64 // ellipsoidal heights
+	volume      float64
+	cellX       int
+	cellY       int
+	points      int // outline points before simplifying
+	mesh        Mesh
+	rise        []float32
+	usedPoints  int
+	tried       int // outline points at the last meshing attempt
+	built, drop bool
+}
+
+// maxBridgedPoints bounds the outline joined to its courtyards before
+// triangulating, which costs the cube of its length. A building over it
+// has its courtyards filled in.
+const maxBridgedPoints = 768
+
+func ringArea(r []Vec3) float64 {
+	a := 0.0
+	for i, p := range r {
+		q := r[(i+1)%len(r)]
+		a += p.X*q.Y - p.Y*q.X
+	}
+	return a / 2
+}
+
+// simplifyRing drops the points of a closed ring that stand less than tol
+// from the line between their kept neighbors (Douglas-Peucker, anchored at
+// the first point and the point farthest from it).
+func simplifyRing(r []Vec3, tol float64) []Vec3 {
+	if tol <= 0 || len(r) <= 4 {
+		return r
+	}
+	far, best := 0, -1.0
+	for i, p := range r {
+		if d := math.Hypot(p.X-r[0].X, p.Y-r[0].Y); d > best {
+			far, best = i, d
+		}
+	}
+	if far == 0 {
+		return r
+	}
+	keep := make([]bool, len(r)+1)
+	keep[0], keep[far], keep[len(r)] = true, true, true
+	at := func(i int) Vec3 { return r[i%len(r)] }
+	stack := [][2]int{{0, far}, {far, len(r)}}
+	for len(stack) > 0 {
+		a, b := stack[len(stack)-1][0], stack[len(stack)-1][1]
+		stack = stack[:len(stack)-1]
+		pa, pb := at(a), at(b)
+		dx, dy := pb.X-pa.X, pb.Y-pa.Y
+		l := math.Hypot(dx, dy)
+		worst, wi := -1.0, -1
+		for i := a + 1; i < b; i++ {
+			p := at(i)
+			d := math.Hypot(p.X-pa.X, p.Y-pa.Y)
+			if l > 0 {
+				d = math.Abs((p.X-pa.X)*dy-(p.Y-pa.Y)*dx) / l
+			}
+			if d > worst {
+				worst, wi = d, i
+			}
+		}
+		if worst > tol {
+			keep[wi] = true
+			stack = append(stack, [2]int{a, wi}, [2]int{wi, b})
+		}
+	}
+	out := make([]Vec3, 0, len(r))
+	for i := range r {
+		if keep[i] {
+			out = append(out, r[i])
+		}
+	}
+	if len(out) < 3 {
+		return r
+	}
+	return out
+}
+
+// BuildDistrict extrudes footprints into flat-roofed blocks in the local
+// frame at o.Origin. Footprints that cannot be built, and whatever the
+// triangle budget costs, are counted in the Report rather than failing
+// the build.
+func BuildDistrict(footprints []Footprint, o DistrictOptions) (District, error) {
+	if !o.Origin.Valid() {
+		return District{}, errors.New("city: district: invalid origin")
+	}
+	for name, v := range map[string]float64{"geoid offset": o.GeoidOffset, "default ground": o.DefaultGround, "default height": o.DefaultHeight, "cell size": o.CellSize} {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return District{}, fmt.Errorf("city: district: %s is not a number", name)
+		}
+	}
+	if o.DefaultHeight < 0 || o.CellSize < 0 || o.MaxTriangles < 0 {
+		return District{}, errors.New("city: district: default height, cell size and triangle budget cannot be negative")
+	}
+	if o.DefaultHeight == 0 {
+		o.DefaultHeight = 10
+	}
+	if o.CellSize == 0 {
+		o.CellSize = 500
+	}
+	if o.Wall == (color.RGBA{}) {
+		o.Wall = color.RGBA{178, 176, 168, 255}
+	}
+	if o.Roof == (color.RGBA{}) {
+		o.Roof = color.RGBA{208, 206, 198, 255}
+	}
+	d := District{Origin: o.Origin, CellSize: o.CellSize}
+	rep := &d.Report
+	rep.Footprints = len(footprints)
+	rep.GeoidMin, rep.GeoidMax = math.Inf(1), math.Inf(-1)
+	issue := func(id, reason string) {
+		rep.DroppedInvalid++
+		if len(rep.Issues) < 100 {
+			rep.Issues = append(rep.Issues, Issue{ID: id, Reason: reason})
+		}
+	}
+
+	plane := Projection{Origin: Coordinate{Lat: o.Origin.Lat, Lon: o.Origin.Lon}}
+	frame := ENU{Origin: o.Origin}
+	// A district reaches a few kilometers; a footprint a continent away
+	// is a mistake in the bounds, and the tangent plane means nothing
+	// there.
+	const reach = 100_000.0
+
+	var blds []*districtBuilding
+	for _, fp := range footprints {
+		outer, err := footprint(fp.Outer, plane)
+		if err != nil {
+			issue(fp.ID, err.Error())
+			continue
+		}
+		holes, err := validateHoles(outer, fp.Holes, plane)
+		if err != nil {
+			// A bad courtyard is not worth the building: fill it in.
+			holes = nil
+		}
+		cx, cy := 0.0, 0.0
+		for _, p := range outer {
+			cx += p.X / float64(len(outer))
+			cy += p.Y / float64(len(outer))
+		}
+		if math.Abs(cx) > reach || math.Abs(cy) > reach {
+			issue(fp.ID, "more than 100 km from the origin")
+			continue
+		}
+		center := plane.Unproject(cx, cy)
+		height := fp.Height
+		if !fp.HasHeight || !(height > 0) || math.IsInf(height, 0) {
+			height = o.DefaultHeight
+			rep.DefaultHeights++
+		}
+		ground := fp.Ground
+		if !fp.HasGround || math.IsNaN(ground) || math.IsInf(ground, 0) {
+			ground = o.DefaultGround
+			if o.Ground != nil {
+				if g, ok := o.Ground(center); ok && !math.IsNaN(g) && !math.IsInf(g, 0) {
+					ground = g
+				}
+			}
+			rep.DefaultGrounds++
+		}
+		offset := o.GeoidOffset
+		if o.Geoid != nil {
+			offset = o.Geoid(center)
+			if math.IsNaN(offset) || math.IsInf(offset, 0) {
+				issue(fp.ID, "the geoid offset there is not a number")
+				continue
+			}
+		}
+		rep.GeoidMin, rep.GeoidMax = min(rep.GeoidMin, offset), max(rep.GeoidMax, offset)
+		area := ringArea(outer)
+		for _, h := range holes {
+			area -= math.Abs(ringArea(h))
+		}
+		b := &districtBuilding{
+			id: fp.ID, outer: outer, holes: holes,
+			base: ground + offset, top: ground + offset + height,
+			volume: max(area, 0) * height,
+			cellX:  int(math.Floor(cx / o.CellSize)),
+			cellY:  int(math.Floor(cy / o.CellSize)),
+			points: len(outer),
+		}
+		for _, h := range holes {
+			b.points += len(h)
+		}
+		blds = append(blds, b)
+	}
+	if rep.GeoidMin > rep.GeoidMax {
+		rep.GeoidMin, rep.GeoidMax = o.GeoidOffset, o.GeoidOffset
+	}
+
+	// lift places a point of the tangent plane at an ellipsoidal height:
+	// back to latitude and longitude, then into the frame with its height.
+	lift := func(p Vec3, h float64) Vec3 {
+		c := plane.Unproject(p.X, p.Y)
+		return frame.Project(Geodetic{Lat: c.Lat, Lon: c.Lon, Height: h})
+	}
+	mesh := func(b *districtBuilding, tol float64) bool {
+		outer := simplifyRing(b.outer, tol)
+		holes := make([][]Vec3, 0, len(b.holes))
+		for _, h := range b.holes {
+			// A courtyard smaller than the tolerance is not worth its
+			// triangles.
+			if s := simplifyRing(h, tol); tol == 0 || math.Abs(ringArea(s)) > 4*tol*tol {
+				holes = append(holes, s)
+			}
+		}
+		points := len(outer)
+		for _, h := range holes {
+			points += len(h)
+		}
+		if points > maxBridgedPoints {
+			holes, points = nil, len(outer)
+		}
+		// Nothing was simplified away since the last attempt: the mesh,
+		// or the failure, would be the same.
+		if tol > 0 && points == b.tried {
+			return b.built
+		}
+		b.tried = points
+		poly := outer
+		if len(holes) > 0 {
+			var err error
+			if poly, err = bridgeHoles(outer, holes); err != nil {
+				poly, holes = outer, nil
+			}
+		}
+		tris, err := triangulate(poly)
+		if err != nil {
+			return false
+		}
+		var m Mesh
+		var rise []float32
+		up := Vec3{Z: 1}
+		for _, p := range poly {
+			m.Vertices = append(m.Vertices, Vertex{lift(p, b.top), up, o.Roof})
+			rise = append(rise, 1)
+		}
+		m.Indices = append(m.Indices, tris...)
+		used := 0
+		wall := func(r []Vec3) {
+			used += len(r)
+			for i, a := range r {
+				c := r[(i+1)%len(r)]
+				dx, dy := c.X-a.X, c.Y-a.Y
+				l := math.Hypot(dx, dy)
+				if l <= 1e-9 {
+					continue
+				}
+				n := Vec3{dy / l, -dx / l, 0}
+				at := uint32(len(m.Vertices))
+				m.Vertices = append(m.Vertices,
+					Vertex{lift(a, b.base), n, o.Wall}, Vertex{lift(c, b.base), n, o.Wall},
+					Vertex{lift(c, b.top), n, o.Wall}, Vertex{lift(a, b.top), n, o.Wall})
+				rise = append(rise, 0, 0, 1, 1)
+				m.Indices = append(m.Indices, at, at+1, at+2, at, at+2, at+3)
+			}
+		}
+		wall(outer)
+		for _, h := range holes {
+			wall(h)
+		}
+		b.mesh, b.rise, b.usedPoints, b.built = m, rise, used, true
+		return true
+	}
+
+	total := func() int {
+		n := 0
+		for _, b := range blds {
+			if b.built && !b.drop {
+				n += len(b.mesh.Indices) / 3
+			}
+		}
+		return n
+	}
+	tolerances := []float64{0}
+	if o.MaxTriangles > 0 {
+		tolerances = []float64{0, 0.25, 0.5, 1, 2, 4}
+	}
+	for _, tol := range tolerances {
+		for _, b := range blds {
+			// Simplifying can make an outline cross itself; such a
+			// building keeps its last good mesh.
+			if !mesh(b, tol) && tol == 0 {
+				b.built = false
+			}
+		}
+		rep.Tolerance = tol
+		if o.MaxTriangles == 0 || total() <= o.MaxTriangles {
+			break
+		}
+	}
+	for _, b := range blds {
+		if !b.built {
+			issue(b.id, "cannot triangulate footprint")
+		}
+	}
+	if o.MaxTriangles > 0 {
+		if n := total(); n > o.MaxTriangles {
+			order := make([]*districtBuilding, 0, len(blds))
+			for _, b := range blds {
+				if b.built {
+					order = append(order, b)
+				}
+			}
+			sort.SliceStable(order, func(i, j int) bool { return order[i].volume < order[j].volume })
+			for _, b := range order {
+				if n <= o.MaxTriangles {
+					break
+				}
+				b.drop = true
+				n -= len(b.mesh.Indices) / 3
+				rep.DroppedForBudget++
+				rep.LargestDropped = max(rep.LargestDropped, b.volume)
+			}
+		}
+	}
+
+	cells := map[[2]int]*DistrictCell{}
+	d.Min = Vec3{math.Inf(1), math.Inf(1), math.Inf(1)}
+	d.Max = Vec3{math.Inf(-1), math.Inf(-1), math.Inf(-1)}
+	for _, b := range blds {
+		if !b.built || b.drop {
+			continue
+		}
+		key := [2]int{b.cellX, b.cellY}
+		c := cells[key]
+		if c == nil {
+			c = &DistrictCell{Name: fmt.Sprintf("cell_%d_%d", b.cellX, b.cellY), X: b.cellX, Y: b.cellY}
+			cells[key] = c
+		}
+		at := uint32(len(c.Mesh.Vertices))
+		c.Mesh.Vertices = append(c.Mesh.Vertices, b.mesh.Vertices...)
+		for _, i := range b.mesh.Indices {
+			c.Mesh.Indices = append(c.Mesh.Indices, at+i)
+		}
+		c.Rise = append(c.Rise, b.rise...)
+		c.Buildings++
+		rep.Built++
+		rep.Triangles += len(b.mesh.Indices) / 3
+		rep.Vertices += len(b.mesh.Vertices)
+		rep.SimplifiedAway += b.points - b.usedPoints
+		for _, v := range b.mesh.Vertices {
+			p := v.Position
+			d.Min = Vec3{min(d.Min.X, p.X), min(d.Min.Y, p.Y), min(d.Min.Z, p.Z)}
+			d.Max = Vec3{max(d.Max.X, p.X), max(d.Max.Y, p.Y), max(d.Max.Z, p.Z)}
+		}
+	}
+	if rep.Built == 0 {
+		d.Min, d.Max = Vec3{}, Vec3{}
+		rep.Tolerance = 0
+	}
+	if rep.SimplifiedAway == 0 {
+		rep.Tolerance = 0
+	}
+	for _, c := range cells {
+		d.Cells = append(d.Cells, *c)
+	}
+	slices.SortFunc(d.Cells, func(a, b DistrictCell) int {
+		if a.Y != b.Y {
+			return a.Y - b.Y
+		}
+		return a.X - b.X
+	})
+	return d, nil
+}

@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"nimbleterminal.dev/ntmaps/internal/city"
+	"nimbleterminal.dev/ntmaps/city"
 )
 
 const maxCacheBytes = 32 << 20
@@ -51,7 +51,7 @@ func (l *Loader) put(key string, result Result, sourceBytes int, expires time.Ti
 	if l.entries == nil {
 		l.entries = make(map[string]entry)
 	}
-	size := sourceBytes
+	size := sourceBytes + len(result.Data.Buildings)*160 + len(result.Data.Roads)*160
 	for _, b := range result.Scene.Buildings {
 		size += len(b.Mesh.Vertices)*64 + len(b.Mesh.Indices)*4
 	}
@@ -59,9 +59,6 @@ func (l *Loader) put(key string, result Result, sourceBytes int, expires time.Ti
 	if size > maxCacheBytes {
 		return
 	}
-	// Cached results need metadata, not a second copy of all source footprints.
-	result.Data.Buildings = nil
-	result.Data.Roads = nil
 	l.entries[key] = entry{result, l.tick, expires, size}
 	for {
 		total := 0
@@ -184,9 +181,6 @@ func (l *Loader) Load(ctx context.Context, center city.Coordinate, radius float6
 	if !cached && len(encoded) <= maxCacheBytes {
 		l.writeDisk(ctx, key, encoded)
 	}
-	// Only retain source metadata in the returned result as well.
-	result.Data.Buildings = nil
-	result.Data.Roads = nil
 	return result, nil
 }
 

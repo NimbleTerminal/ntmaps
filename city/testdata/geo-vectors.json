@@ -1,0 +1,95 @@
+{
+  "provenance": "PROJ 9.9.0 (+proj=cart +ellps=WGS84 and +proj=topocentric +ellps=WGS84)",
+  "datum": "WGS84 (EPSG:4979 geodetic degrees + ellipsoidal height m, EPSG:4978 ECEF m, local ENU m X=east Y=north Z=up)",
+  "geodeticECEF": [
+    {
+      "name": "equator_prime_meridian",
+      "geodetic": { "lat": 0.0, "lon": 0.0, "height": 0.0 },
+      "ecef": { "x": 6378137.0, "y": 0.0, "z": 0.0 }
+    },
+    {
+      "name": "north_pole",
+      "geodetic": { "lat": 90.0, "lon": 0.0, "height": 0.0 },
+      "ecef": { "x": 0.0, "y": 0.0, "z": 6356752.314245179 }
+    },
+    {
+      "name": "south_pole",
+      "geodetic": { "lat": -90.0, "lon": 0.0, "height": 0.0 },
+      "ecef": { "x": 0.0, "y": 0.0, "z": -6356752.314245179 }
+    },
+    {
+      "name": "equator_antimeridian",
+      "geodetic": { "lat": 0.0, "lon": 180.0, "height": 0.0 },
+      "ecef": { "x": -6378137.0, "y": 0.0, "z": 0.0 }
+    },
+    {
+      "name": "stamford_station_ellipsoid",
+      "geodetic": { "lat": 41.0465, "lon": -73.5418, "height": 0.0 },
+      "ecef": { "x": 1364789.133621286, "y": -4619824.799433342, "z": 4166319.166594518 }
+    },
+    {
+      "name": "stamford_station_platform",
+      "geodetic": { "lat": 41.0465, "lon": -73.5418, "height": 12.5 },
+      "ecef": { "x": 1364791.804498808, "y": -4619833.840380335, "z": 4166327.374986001 }
+    },
+    {
+      "name": "stamford_harbor_mean_sea_level_geoid18",
+      "geodetic": { "lat": 41.0352, "lon": -73.5387, "height": -28.9 },
+      "ecef": { "x": 1365266.398908079, "y": -4620520.246290273, "z": 4165353.681621343 }
+    },
+    {
+      "name": "stamford_high_altitude_10km",
+      "geodetic": { "lat": 41.0465, "lon": -73.5418, "height": 10000.0 },
+      "ecef": { "x": 1366925.835639041, "y": -4627057.557027502, "z": 4172885.879780843 }
+    },
+    {
+      "name": "stamford_negative_height_500m",
+      "geodetic": { "lat": 41.0465, "lon": -73.5418, "height": -500.0 },
+      "ecef": { "x": 1364682.298520398, "y": -4619463.161553635, "z": 4165990.830935202 }
+    }
+  ],
+  "stamfordENU": {
+    "origin": { "lat": 41.0465, "lon": -73.5418, "height": 0.0 },
+    "points": [
+      {
+        "name": "origin",
+        "geodetic": { "lat": 41.0465, "lon": -73.5418, "height": 0.0 },
+        "enu": { "x": 0.0, "y": 0.0, "z": 0.0 }
+      },
+      {
+        "name": "1m_east",
+        "geodetic": { "lat": 41.0465, "lon": -73.5417880976, "height": 0.0 },
+        "enu": { "x": 1.000706508, "y": 0.000000070, "z": -0.000000078 }
+      },
+      {
+        "name": "1m_north",
+        "geodetic": { "lat": 41.0465090032, "lon": -73.5418, "height": 0.0 },
+        "enu": { "x": 0.0, "y": 0.999848638, "z": -0.000000079 }
+      },
+      {
+        "name": "1km_northeast",
+        "geodetic": { "lat": 41.0555, "lon": -73.5299, "height": 25.0 },
+        "enu": { "x": 1000.372304033, "y": 999.566185904, "z": 24.843151358 }
+      },
+      {
+        "name": "10km_northeast",
+        "geodetic": { "lat": 41.1365, "lon": -73.4228, "height": 100.0 },
+        "enu": { "x": 9991.552332048, "y": 10001.977478384, "z": 84.324500277 }
+      }
+    ]
+  },
+  "region": {
+    "description": "Downtown Stamford 3D Tiles region [west, south, east, north, minHeight, maxHeight] in radians and WGS84 ellipsoidal meters; corners ordered SW/SE/NE/NW at minHeight then SW/SE/NE/NW at maxHeight.",
+    "radians": [-1.28360239837923, 0.716352938188553, -1.28348022533159, 0.716440204651152, -30.0, 120.0],
+    "cornersECEF": [
+      { "x": 1364576.344665342, "y": -4620054.161606882, "z": 4166090.076088666 },
+      { "x": 1365140.780577116, "y": -4619887.412676482, "z": 4166090.076088666 },
+      { "x": 1365037.451727474, "y": -4619537.728850007, "z": 4166508.848957372 },
+      { "x": 1364473.058538410, "y": -4619704.465159017, "z": 4166508.848957372 },
+      { "x": 1364608.390353661, "y": -4620162.658882434, "z": 4166188.571850291 },
+      { "x": 1365172.839520638, "y": -4619995.906036104, "z": 4166188.571850291 },
+      { "x": 1365069.508235122, "y": -4619646.213966182, "z": 4166607.354591150 },
+      { "x": 1364505.101791861, "y": -4619812.954190824, "z": 4166607.354591150 }
+    ]
+  }
+}
