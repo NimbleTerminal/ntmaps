@@ -38,8 +38,15 @@ type Provenance struct {
 	Encode   *Encode        `json:"encode,omitempty"`
 	Overview *Overview      `json:"overview,omitempty"`
 	Sources  []SourceRecord `json:"sources"`
-	Tiles    Summary        `json:"tiles"`
-	Outputs  []Output       `json:"outputs"`
+	// Tiles is what the plan selects. The archive holds all of them but
+	// those listed in Skipped.
+	Tiles Summary `json:"tiles"`
+	// Missing is the policy for tiles no source had, when not "error";
+	// Overzoomed and Skipped list the tiles it applied to.
+	Missing    Missing      `json:"missing,omitempty"`
+	Overzoomed []Overzoomed `json:"overzoomed,omitempty"`
+	Skipped    []string     `json:"skipped,omitempty"`
+	Outputs    []Output     `json:"outputs"`
 }
 
 // SourceRecord is a source as the caller described it and what it
@@ -100,6 +107,9 @@ func ParseProvenance(data []byte) (Provenance, error) {
 		return Provenance{}, fmt.Errorf("%w: provenance version %d, this reads %d", ErrCheck, p.Version, ProvenanceVersion)
 	}
 	if err := p.Plan.Validate(); err != nil {
+		return Provenance{}, fmt.Errorf("%w: %v", ErrCheck, err)
+	}
+	if err := p.Missing.validate(); err != nil {
 		return Provenance{}, fmt.Errorf("%w: %v", ErrCheck, err)
 	}
 	archives := 0
@@ -203,6 +213,24 @@ func CheckFS(fsys fs.FS, provenanceName string) (Provenance, error) {
 	}
 	if want := summarize(ids); !sameSummary(want, p.Tiles) {
 		return Provenance{}, fmt.Errorf("%w: the plan selects %d tiles but the record counts %d", ErrCheck, want.Tiles, p.Tiles.Tiles)
+	}
+	if len(p.Skipped) > 0 {
+		// Skipped tiles are planned but, by the record, not in the
+		// archive: check the rest.
+		gone := make(map[string]bool, len(p.Skipped))
+		for _, s := range p.Skipped {
+			gone[s] = true
+		}
+		kept := ids[:0:0]
+		for _, id := range ids {
+			if !gone[zxy(id)] {
+				kept = append(kept, id)
+			}
+		}
+		if len(kept)+len(gone) != len(ids) {
+			return Provenance{}, fmt.Errorf("%w: the record skips tiles that are not in the plan, or lists one twice", ErrCheck)
+		}
+		ids = kept
 	}
 	supplied := 0
 	for _, s := range p.Sources {

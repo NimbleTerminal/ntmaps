@@ -196,11 +196,19 @@ func (f *fetcher) from(ctx context.Context, s Source, id tile.ID) ([]byte, error
 	}
 }
 
+// errMissing marks a tile that every declared source said it does not
+// have, as opposed to one a source failed to deliver.
+type errMissing struct{ err error }
+
+func (e errMissing) Error() string { return e.err.Error() }
+func (e errMissing) Unwrap() error { return e.err }
+
 // get returns a tile and the index of the source that supplied it. Only
 // declared sources are tried, in order; when none has the tile the error
 // names it and every source's reason.
 func (f *fetcher) get(ctx context.Context, id tile.ID) ([]byte, int, error) {
 	var errs []error
+	missing := true
 	for i, s := range f.sources {
 		data, err := f.from(ctx, s, id)
 		if err == nil {
@@ -209,19 +217,29 @@ func (f *fetcher) get(ctx context.Context, id tile.ID) ([]byte, int, error) {
 		if ctx.Err() != nil {
 			return nil, 0, ctx.Err()
 		}
+		missing = missing && errors.Is(err, tile.ErrNotFound)
 		errs = append(errs, fmt.Errorf("%s: %w", s.Name, err))
 	}
-	return nil, 0, fmt.Errorf("pyramid: tile %d/%d/%d: %w", id.Z, id.X, id.Y, errors.Join(errs...))
+	err := fmt.Errorf("pyramid: tile %d/%d/%d: %w", id.Z, id.X, id.Y, errors.Join(errs...))
+	if missing {
+		return nil, 0, errMissing{err}
+	}
+	return nil, 0, err
 }
 
 type fetched struct {
 	data   []byte
 	source int
+	// from is the ancestor an overzoomed tile was enlarged from; skipped
+	// marks a planned tile left out of the archive.
+	from    *tile.ID
+	skipped bool
 }
 
 // all fetches every id with f.conc workers, stopping at the first failure.
-// each, when not nil, turns a tile's bytes into what is kept.
-func (f *fetcher) all(ctx context.Context, ids []tile.ID, each func(tile.ID, []byte) ([]byte, error), progress func(done, total int)) (map[tile.ID]fetched, error) {
+// each, when not nil, turns a tile's bytes into what is kept. missing,
+// when not nil, is asked what to do about a tile no source has.
+func (f *fetcher) all(ctx context.Context, ids []tile.ID, each func(tile.ID, []byte) ([]byte, error), missing func(context.Context, tile.ID, error) (fetched, error), progress func(done, total int)) (map[tile.ID]fetched, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var (
@@ -244,18 +262,26 @@ func (f *fetcher) all(ctx context.Context, ids []tile.ID, each func(tile.ID, []b
 		go func() {
 			defer wg.Done()
 			for id := range jobs {
+				var got fetched
 				data, src, err := f.get(ctx, id)
-				if err == nil && each != nil {
-					if data, err = each(id, data); err != nil {
-						err = fmt.Errorf("pyramid: tile %d/%d/%d: %w", id.Z, id.X, id.Y, err)
+				var gone errMissing
+				switch {
+				case err == nil:
+					got = fetched{data: data, source: src}
+					if each != nil {
+						if got.data, err = each(id, data); err != nil {
+							err = fmt.Errorf("pyramid: tile %d/%d/%d: %w", id.Z, id.X, id.Y, err)
+						}
 					}
+				case missing != nil && errors.As(err, &gone):
+					got, err = missing(ctx, id, err)
 				}
 				if err != nil {
 					fail(err)
 					continue
 				}
 				mu.Lock()
-				out[id] = fetched{data, src}
+				out[id] = got
 				done := len(out)
 				if progress != nil {
 					progress(done, len(ids))

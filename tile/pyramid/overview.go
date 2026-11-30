@@ -83,7 +83,7 @@ func (o *Overview) mosaic(ctx context.Context, f *fetcher, fill image.Image) (*i
 	}
 	primary := *f
 	primary.sources = f.sources[:1]
-	got, err := primary.all(ctx, ids, nil, nil)
+	got, err := primary.all(ctx, ids, nil, nil, nil)
 	if err != nil {
 		return nil, fmt.Errorf("pyramid: overview: %w", err)
 	}

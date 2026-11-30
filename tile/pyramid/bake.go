@@ -27,6 +27,10 @@ type Job struct {
 	// tiles each one supplied.
 	Fallbacks []Source
 
+	// Missing says what to do about a tile no declared source has. Empty
+	// means MissingError.
+	Missing Missing
+
 	// Encode re-encodes tiles. Nil stores them as the source sent them.
 	Encode *Encode
 
@@ -55,6 +59,9 @@ func (j Job) validate() error {
 		return err
 	}
 	if err := j.Encode.validate(); err != nil {
+		return err
+	}
+	if err := j.Missing.validate(); err != nil {
 		return err
 	}
 	if err := j.Overview.validate(); err != nil {
@@ -129,9 +136,18 @@ func Bake(ctx context.Context, j Job) (*Result, error) {
 	// The fill under a transparent tile is the primary source's: which
 	// source a tile came from is not known until it has been fetched, and
 	// one archive should have one background.
+	var missing func(context.Context, tile.ID, error) (fetched, error)
+	switch j.Missing {
+	case MissingOverzoom:
+		missing = func(ctx context.Context, id tile.ID, cause error) (fetched, error) {
+			return f.overzoom(ctx, id, j.Encode, fills[0], cause)
+		}
+	case MissingSkip:
+		missing = func(context.Context, tile.ID, error) (fetched, error) { return fetched{skipped: true}, nil }
+	}
 	got, err := f.all(ctx, ids, func(_ tile.ID, data []byte) ([]byte, error) {
 		return j.Encode.apply(data, fills[0])
-	}, j.Progress)
+	}, missing, j.Progress)
 	if err != nil {
 		return nil, err
 	}
@@ -139,8 +155,17 @@ func Bake(ctx context.Context, j Job) (*Result, error) {
 	tiles := make(map[tile.ID][]byte, len(got))
 	used := make([][]tile.ID, len(sources))
 	var kind format
+	var overzoomed []Overzoomed
+	var skipped []string
 	for _, id := range ids {
 		t := got[id]
+		if t.skipped {
+			skipped = append(skipped, zxy(id))
+			continue
+		}
+		if t.from != nil {
+			overzoomed = append(overzoomed, Overzoomed{Tile: zxy(id), From: zxy(*t.from), Source: sources[t.source].Name})
+		}
 		tiles[id] = t.data
 		used[t.source] = append(used[t.source], id)
 		k, ok := sniff(t.data)
@@ -152,6 +177,10 @@ func Bake(ctx context.Context, j Job) (*Result, error) {
 		} else if k.name != kind.name {
 			return nil, fmt.Errorf("pyramid: tile %d/%d/%d is %s but earlier tiles are %s; set an encode format to store one kind", id.Z, id.X, id.Y, k.name, kind.name)
 		}
+	}
+
+	if len(tiles) == 0 {
+		return nil, fmt.Errorf("pyramid: no declared source has any of the plan's %d tiles", len(ids))
 	}
 
 	var credits []string
@@ -197,6 +226,10 @@ func Bake(ctx context.Context, j Job) (*Result, error) {
 		Encode:  j.Encode,
 		Tiles:   summarize(ids),
 	}
+	if j.Missing != "" && j.Missing != MissingError {
+		p.Missing = j.Missing
+	}
+	p.Overzoomed, p.Skipped = overzoomed, skipped
 	for i, s := range sources {
 		rec := SourceRecord{Source: s, Role: "fallback", Supplied: summarize(used[i])}
 		if i == 0 {
