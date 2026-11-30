@@ -13,6 +13,7 @@ import (
 	nt3dgltf "nimbleterminal.dev/nt3d/mesh/gltf"
 	nt3dtiles3dscene "nimbleterminal.dev/nt3d/tiles3d/scene"
 	"nimbleterminal.dev/ntmaps/city"
+	"nimbleterminal.dev/ntmaps/city/bake"
 	"nimbleterminal.dev/ntmaps/examples/internal/tiles3d"
 	"nimbleterminal.dev/ntmaps/tile"
 )
@@ -202,7 +203,7 @@ func TestWriteGLBIsDeterministicAndReadsBackInNt3d(t *testing.T) {
 		}
 	}
 	huge.Indices = []uint32{0, 1, 65999}
-	hugeGLB, err := encodeGLBParts([]gltfPart{{name: "huge", mesh: huge}}, "test", "", "huge", nil)
+	hugeGLB, err := bake.EncodeParts([]bake.Part{{Name: "huge", Mesh: huge}}, "test", "", "huge", nil)
 	if err != nil {
 		t.Fatalf("encodeGLBParts uint32: %v", err)
 	}

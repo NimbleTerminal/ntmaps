@@ -1,4 +1,4 @@
-package cityview
+package bake
 
 import (
 	"hash/fnv"
@@ -23,7 +23,7 @@ const (
 )
 
 var (
-	plinthColor = color.RGBA{R: 26, G: 32, B: 38, A: 255}
+	PlinthColor = color.RGBA{R: 26, G: 32, B: 38, A: 255}
 
 	namedColors = map[string]color.RGBA{
 		"white":      {232, 230, 224, 255},
@@ -60,7 +60,7 @@ var (
 	}
 )
 
-func buildingColors(b city.Volume, mode ColorMode) (wallTop, wallBottom, roof color.RGBA) {
+func BuildingColors(b city.Volume, mode ColorMode) (wallTop, wallBottom, roof color.RGBA) {
 	if mode == ColorsProvenance {
 		base := color.RGBA{151, 161, 172, 255}
 		if len(b.Mesh.Vertices) > 0 {
@@ -73,21 +73,21 @@ func buildingColors(b city.Volume, mode ColorMode) (wallTop, wallBottom, roof co
 	wall := neutral
 	if tagged, ok := parseOSMColor(firstTag(b.Tags, "building:colour", "building:color")); ok {
 		// Soften raw CSS/hex primaries toward architectural stone so facades read naturally.
-		wall = mixRGB(tagged, neutral, 0.58)
+		wall = MixRGB(tagged, neutral, 0.58)
 	} else if mat, ok := materialTone(firstTag(b.Tags, "building:material", "facade:material")); ok {
-		wall = mixRGB(mat, neutral, 0.70)
+		wall = MixRGB(mat, neutral, 0.70)
 	}
 
 	roof = scaleRGB(wall, 1.07)
 	if b.Height.RoofShape != "" && b.Height.RoofShape != city.RoofFlat {
 		// Default pitched roofs to a muted architectural slate/shingle contrast
 		// when no explicit roof:colour or roof:material tag is recorded.
-		roof = mixRGB(color.RGBA{146, 152, 162, 255}, wall, 0.48)
+		roof = MixRGB(color.RGBA{146, 152, 162, 255}, wall, 0.48)
 	}
 	if taggedRoof, ok := parseOSMColor(firstTag(b.Tags, "roof:colour", "roof:color")); ok {
-		roof = mixRGB(taggedRoof, roof, 0.62)
+		roof = MixRGB(taggedRoof, roof, 0.62)
 	} else if matRoof, ok := materialTone(b.Tags["roof:material"]); ok {
-		roof = mixRGB(matRoof, roof, 0.68)
+		roof = MixRGB(matRoof, roof, 0.68)
 	}
 
 	return wall, scaleRGB(wall, 0.68), roof
@@ -181,7 +181,7 @@ func firstTag(tags map[string]string, keys ...string) string {
 	return ""
 }
 
-func mixRGB(a, b color.RGBA, t float64) color.RGBA {
+func MixRGB(a, b color.RGBA, t float64) color.RGBA {
 	return color.RGBA{
 		R: clampByte(int(float64(a.R)*t + float64(b.R)*(1-t) + 0.5)),
 		G: clampByte(int(float64(a.G)*t + float64(b.G)*(1-t) + 0.5)),

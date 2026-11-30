@@ -31,18 +31,6 @@ type GroundOptions struct {
 	MaxPixels int // maximum texture edge in pixels; 0 defaults to 1024
 }
 
-// SceneGroundBounds returns the geographic bounds of scene.Ground (which
-// includes any apron added around boundary-straddling buildings).
-func SceneGroundBounds(scene city.Scene, fallback city.Bounds) city.Bounds {
-	sw := scene.Projection.Unproject(scene.Ground[0].X, scene.Ground[0].Y)
-	ne := scene.Projection.Unproject(scene.Ground[2].X, scene.Ground[2].Y)
-	b := city.Bounds{South: sw.Lat, West: sw.Lon, North: ne.Lat, East: ne.Lon}
-	if b.Validate() == nil {
-		return b
-	}
-	return fallback
-}
-
 // RenderGround composes the tiles covering bounds and returns a texture with
 // exact Web Mercator UV coordinates for Scene.Ground's four corners.
 func RenderGround(ctx context.Context, bounds city.Bounds, opts GroundOptions) (*GroundDrape, error) {

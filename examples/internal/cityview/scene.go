@@ -7,11 +7,13 @@ import (
 	chart "github.com/NimbleMarkets/ntcharts3d"
 	m3 "nimbleterminal.dev/nt3d/math"
 	"nimbleterminal.dev/ntmaps/city"
+	"nimbleterminal.dev/ntmaps/city/bake"
 )
 
 var (
-	groundColor = color.RGBA{46, 57, 63, 255}
-	roadColor   = color.RGBA{99, 119, 130, 255}
+	groundColor = bake.GroundColor
+	roadColor   = bake.RoadColor
+	plinthColor = bake.PlinthColor
 )
 
 type groundSeries struct {
