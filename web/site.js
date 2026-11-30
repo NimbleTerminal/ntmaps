@@ -1,8 +1,9 @@
 import { BoobaTerminal, installActionBar, installRendererHud, parseRendererFromURL } from './booba/booba.js';
 
-const demos = { explorer: 'Map explorer', mapview: 'Simple 2D map', mapview3d: 'Flat map in 3D' };
+const demos = { explorer: 'Map explorer', tiles3dview: '3D Tiles 1.1', mapview: 'Simple 2D map', mapview3d: 'Flat map in 3D' };
 const help = {
- explorer: 'Drag to pan/orbit · Shift-drag pans in 3D · scroll to zoom · click places · v switches 2D/3D · j/k choose a place · / filters · arrows pan/look · WASD moves in 3D · t GPU/software · R refreshes buildings · q quits.',
+ explorer: 'Drag to pan/orbit · Shift-drag pans in 3D · scroll to zoom · click places · v switches 2D/3D · j/k choose a place · / filters · arrows pan/look · WASD moves in 3D · S/s style · m ground drape · p building colors · t GPU/software · R refreshes buildings · q quits.',
+ tiles3dview: 'Arrows/drag orbit · WASD fly · E/F rise/lower · +/-/scroll zoom · [/] refine/coarsen SSE · t renderer · g glyphs · o projection · 0 reset · q quit.',
  mapview: 'Arrows pan · +/- zoom · g glyph/Kitty · q quit.',
  mapview3d: 'Arrows tilt/rotate · WASD pan · [] map zoom · +/- camera zoom · n/p place · r rotate · t renderer · g graphics · q quit.',
 };

@@ -13,8 +13,11 @@ import (
 	"fmt"
 	"image"
 	"image/color"
-	_ "image/jpeg" // tile servers return PNG or JPEG
+	_ "image/jpeg" // tile servers return PNG, JPEG or WebP
 	_ "image/png"
+	"math"
+
+	_ "golang.org/x/image/webp"
 	"io"
 	"net/http"
 	"net/url"
@@ -22,6 +25,7 @@ import (
 	"strings"
 	"time"
 
+	"nimbleterminal.dev/ntmaps/internal/geohttp"
 	"nimbleterminal.dev/ntmaps/internal/httpua"
 )
 
@@ -108,17 +112,25 @@ type DataSource interface {
 }
 
 // Fetchable reports whether s can supply tiles at all. A nil Source and
-// a Provider with no URL cannot; renders paint only the placeholder for
-// them and fetch nothing.
+// a Provider, WMTS, or OGCTiles with no URL cannot; renders paint only the
+// placeholder for them and fetch nothing.
 func Fetchable(s Source) bool {
 	if s == nil {
 		return false
 	}
-	if p, ok := s.(Provider); ok {
-		return p.Valid()
-	}
-	if p, ok := s.(*Provider); ok {
-		return p != nil && p.Valid()
+	switch v := s.(type) {
+	case Provider:
+		return v.Valid()
+	case *Provider:
+		return v != nil && v.Valid()
+	case WMTS:
+		return v.Valid()
+	case *WMTS:
+		return v != nil && v.Valid()
+	case OGCTiles:
+		return v.Valid()
+	case *OGCTiles:
+		return v != nil && v.Valid()
 	}
 	return true
 }
@@ -145,7 +157,10 @@ func Decode(data []byte) (image.Image, error) {
 // Provider is a Source backed by an XYZ tile server.
 //
 // URL is a template with {z}, {x}, {y}, and optionally {s} for a shard
-// chosen round-robin from Shards. An empty URL is a valid "no tiles"
+// chosen round-robin from Shards. {bbox} is the tile's box in Web Mercator
+// meters as minx,miny,maxx,maxy, for services that draw any box on
+// request: a WMS GetMap with CRS=EPSG:3857 and the tile size as WIDTH and
+// HEIGHT, or an ArcGIS export. An empty URL is a valid "no tiles"
 // provider.
 type Provider struct {
 	Name        string
@@ -155,6 +170,11 @@ type Provider struct {
 	TileSize    int
 	MaxZoom     int
 	Placeholder color.Color
+
+	// Token is an optional HTTPS Bearer token (for example for NTCloud DEM
+	// or private XYZ endpoints). Tokens require HTTPS; redirects must stay
+	// on the request origin.
+	Token string
 
 	// Client performs the HTTP requests. nil uses a client with a 30s
 	// timeout.
@@ -187,13 +207,26 @@ func (p Provider) TileURL(z, x, y int) string {
 	if !p.Valid() {
 		return ""
 	}
-	r := strings.NewReplacer(
+	pairs := []string{
 		"{z}", strconv.Itoa(z),
 		"{x}", strconv.Itoa(x),
 		"{y}", strconv.Itoa(y),
 		"{s}", p.shard(x, y),
-	)
-	return r.Replace(p.URL)
+	}
+	if strings.Contains(p.URL, "{bbox}") {
+		pairs = append(pairs, "{bbox}", mercatorBBox(z, x, y))
+	}
+	return strings.NewReplacer(pairs...).Replace(p.URL)
+}
+
+// mercatorBBox is a tile's box in Web Mercator meters (EPSG:3857) as
+// "minx,miny,maxx,maxy", which is how a WMS GetMap request or an ArcGIS
+// export asks for one tile's worth of map.
+func mercatorBBox(z, x, y int) string {
+	const half = math.Pi * 6378137
+	size := 2 * half / math.Exp2(float64(z))
+	f := func(v float64) string { return strconv.FormatFloat(v, 'f', 6, 64) }
+	return f(-half+float64(x)*size) + "," + f(half-float64(y+1)*size) + "," + f(-half+float64(x+1)*size) + "," + f(half-float64(y)*size)
 }
 
 func (p Provider) shard(x, y int) string {
@@ -235,7 +268,12 @@ func (p Provider) TileDataMeta(ctx context.Context, id ID, validators Validators
 	if client == nil {
 		client = defaultClient
 	}
-	resp, err := client.Do(req)
+	var resp *http.Response
+	if p.Token != "" {
+		resp, err = geohttp.Do(client, req, p.Token)
+	} else {
+		resp, err = client.Do(req)
+	}
 	if err != nil {
 		return result, err
 	}
@@ -248,14 +286,22 @@ func (p Provider) TileDataMeta(ctx context.Context, id ID, validators Validators
 	case resp.StatusCode == http.StatusNotFound:
 		return result, ErrNotFound
 	case resp.StatusCode != http.StatusOK:
-		return result, &HTTPError{StatusCode: resp.StatusCode, URL: tileURL}
+		shown := tileURL
+		if p.Token != "" {
+			shown = "[redacted]"
+		}
+		return result, &HTTPError{StatusCode: resp.StatusCode, URL: shown}
 	}
 	result.Data, err = io.ReadAll(io.LimitReader(resp.Body, maxTileBytes+1))
 	if len(result.Data) > maxTileBytes {
 		return TileResponse{}, fmt.Errorf("tile: response exceeds %d bytes", maxTileBytes)
 	}
 	if err != nil {
-		return result, &url.Error{Op: "read", URL: req.URL.String(), Err: err}
+		shown := req.URL.String()
+		if p.Token != "" {
+			shown = "[redacted]"
+		}
+		return result, &url.Error{Op: "read", URL: shown, Err: err}
 	}
 	return result, nil
 }
@@ -360,5 +406,17 @@ func OpenRailwayMap() Provider {
 		Shards:      []string{"a", "b", "c"},
 		Attribution: "Railways (c) OpenRailwayMap, CC BY-SA",
 		MaxZoom:     19,
+	}
+}
+
+// Terrarium is the Mapzen / AWS Open Data global elevation tileset encoded in
+// Terrarium RGB PNG format (zooms 0..15, 256×256).
+func Terrarium() Provider {
+	return Provider{
+		Name:        "aws-terrarium",
+		URL:         "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png",
+		Attribution: "Terrain data (c) Mapzen, USGS 3DEP, SRTM, GMTED, ETOPO1",
+		TileSize:    256,
+		MaxZoom:     15,
 	}
 }

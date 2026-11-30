@@ -2,6 +2,135 @@
 
 ## Unreleased
 
+- Add `tile/pyramid` and the `ntmaps-pyramid` command (`plan`, `bake`,
+  `check`) for baking offline PMTiles archives from any `tile.DataSource`: a
+  `Plan` keeps a focus pyramid (an N by N block of tiles around one point at
+  every zoom), boxes at zoom ranges, or both; fetching has bounded
+  concurrency, a rate limit, retries with backoff, and resumes through the
+  disk cache; a tile the source cannot supply is an error unless a fallback
+  source is declared, and the JSON provenance file records the plan, each
+  source's attribution and terms as given, the tiles each fallback supplied,
+  and the SHA-256 of every output. `Check` verifies an archive against it
+  offline. Optional JPEG or PNG re-encoding and a whole-Earth latitude and
+  longitude overview image. Output is byte-identical for the same job and
+  source bytes. A tile every source reports it does not have fails the bake
+  by default; `Job.Missing` declares `overzoom` (enlarge the nearest
+  shallower tile of a declared source) or `skip` instead, and the provenance
+  file lists each such tile. This replaces `internal/tools/pmtiles-fetch`.
+- Add `tile/pyramid/webp`, which lets a bake write WebP tiles through
+  `github.com/gen2brain/webp` (a new dependency of the module, with no cgo;
+  build with `-tags nodynamic` for output that does not depend on an
+  installed libwebp), and `pyramid.RegisterEncoder`.
+- Add a `{bbox}` placeholder to `tile.Provider` URL templates: the tile's box
+  in Web Mercator meters, for WMS `GetMap` and ArcGIS `export` services.
+- `internal/tools/notices` now also covers the root module's commands, and
+  the libwebp license bundled in `github.com/gen2brain/webp`.
+- Add `tile/rasterfile`: large latitude and longitude pictures on disk (one
+  whole-Earth picture, a picture with bounds, or several that tile together)
+  as a `tile.Source`, holding one decoded picture at a time by default.
+- Add `tile/vectordraw`: GeoJSON polygons, lines and points drawn into tiles
+  from a plain-data style (ordered layers, attribute filters, fill, stroke,
+  and points sized or dimmed by a numeric attribute on a linear, square-root
+  or log scale), antialiased by exact coverage, simplified per zoom, and
+  seamless across tile edges and the date line.
+- Add `tile/latlongrid`: a latitude and longitude tile grid (EPSG:4326,
+  CRS:84), which `tile.WMTS` refuses, resampled into Web Mercator tiles.
+- Add `tile/resample`, the shared averaging and interpolating sampler behind
+  the three.
+- Add `Loader.FetchData` and `Loader.CachedData`, a tile's encoded bytes
+  through the disk cache, and `geodata.Limits.Attributes`, which keeps each
+  GeoJSON feature's scalar properties in `Feature.Attributes`.
+- Add a zero-dependency Mapbox Vector Tile 2.1 wire decoder/encoder and offline
+  `city.Dataset` extractor to `tile/pmtiles` (`DecodeMVT`, `DecodeMVTWithLimits`,
+  `EncodeMVT`, `MVTProject`, `RawArchive.ReadMVT`, `RawArchive.ExtractCity`, and
+  `WriteOptions{TileType: TypeMVT, TileCompression: CompressionGzip}`),
+  translating Protomaps Basemaps, OpenMapTiles, Shortbread, and OSM-tagged MVT
+  buildings (with courtyard holes, building parts, and cross-tile buffer
+  deduplication) and roads (clipped to tile boundaries with welded junction
+  `NodeID`s) directly into 3D scenes, plus `-vector-pmtiles` in
+  `examples/cityview3d` and fuzz targets (`FuzzDecodeMVT`, `FuzzExtractCity`).
+- Add deterministic binary glTF 2.0 (`-export-glb` / `cityview.WriteGLB` /
+  `EncodeGLB`) and multi-LOD OGC 3D Tiles 1.1 (`-export-3dtiles` /
+  `cityview.Bake3DTiles` / `Write3DTiles`) baking in `examples/cityview3d` and
+  `examples/internal/cityview`, exporting extruded S3DB buildings, architectural
+  shading, 3D terrain, and street ribbons into standalone `.glb` models or
+  WGS84 ECEF quadtree tilesets (`tileset.json` + OBB-massing `coarse.glb` +
+  `nw`/`ne`/`sw`/`se.glb` leaf tiles) that stream directly in `tiles3dview` and
+  `ntcloud-geo`.
+- Complete the OpenStreetMap Simple 3D Buildings roof suite in `city` with
+  watertight OBB-ridge `hipped` (`half-hipped`), homothetic curb-beveled
+  `mansard`, multi-tier cupola `dome` (`onion`), and dual-pitch `gambrel`
+  extrusions (`RoofHipped`, `RoofMansard`, `RoofDome`, `RoofGambrel`), and
+  replace untextured 2 px road wire-lines in `examples/internal/cityview` and
+  `cityview3d -export` (`WriteOBJ`) with width-scaled, terrain-draped 3D street,
+  plaza, sidewalk/footway, and crosswalk ribbons plus node-welded intersection
+  caps.
+- Add georeferenced ENU ground basemap and curved-Earth 3D DEM terrain draping
+  underneath streamed OGC 3D Tilesets in `examples/tiles3dview` (`-ground`,
+  `-pmtiles`, `-wmts`, `-wmts-layer`, `-ogc-tiles`, `-dem`, `-dem-encoding`,
+  `-terrain-grid`, plus interactive `m` ground toggle, `S` basemap cycling, and
+  `T` terrain toggle) along with `-tileset-id` (`<geo-url>/3dtiles/<id>/tileset.json`)
+  for `ntcloud-geo`.
+- Support `roof:shape` (`pyramidal`, `gabled`, and `skillion`) in `city`:
+  separate `Height.Eaves` from `Height.Top` using `roof:height` and
+  `roof:levels`, parse numeric and compass `roof:direction` plus
+  `roof:orientation=across`, extrude watertight pitched roofs, gable end-walls,
+  and pyramidal tower crowns with analytical normals, shade steep pitched roofs
+  in `examples/internal/cityview`, and bundle a Heidelberg Castle & Altstadt
+  3D hillside/roof showcase (plus offline zoom-14 Terrarium DEM tiles in
+  `terrain.pmtiles`) in `explorer` and `cityview3d -heidelberg`.
+- Add 3D terrain heightfields, building foundation grounding, and raster DEM
+  sampling (`city.ElevationFunc`, `BuildOptions.Elevation`,
+  `BuildOptions.TerrainGrid`, `Scene.Terrain`, `Scene.Datum`,
+  `Scene.GroundElevation`, `tile.Terrarium()`, `tile.DEMEncoding`,
+  `tile.LoadDEM`, `tile.DEMGrid.Sample`, and `tile.Provider.Token` for HTTPS
+  Bearer XYZ endpoints): subdivide `Scene.Ground` into an `N×N` terrain mesh
+  with draped map/orthoimagery UVs and directional relief shading, seat
+  buildings onto sloped ground, drape roads and OBJ exports onto hills, and add
+  `-dem` / `-dem-encoding` / `-terrain-grid` flags to `cityview3d` plus `-dem`
+  and live `T` terrain toggling to `explorer`.
+- Support `multipolygon` (`outer`/`inner` courtyard holes and multi-way stitched
+  rings) and `type=building` relations in `city.Decode` and `city.Build`, accept
+  OSM Map API v0.6 `minlat`/`minlon`/`maxlat`/`maxlon` `Bounds` JSON alongside
+  `south`/`west`/`north`/`east`, exclude open courtyards from
+  `Scene.InsideBuilding`, and expand `Scene.Ground` with a ground apron whenever
+  boundary-straddling buildings extend past `Bounds`.
+- Bundle a compact downtown Stamford, Connecticut 3D neighborhood alongside
+  Flatiron (`explorer` pre-seeds both offline; `cityview3d` adds `-stamford`),
+  and fall back automatically to public Nominatim and OpenStreetMap `0.6/map.json`
+  in native examples when `NTCLOUD_TOKEN` and custom geo URLs are unset.
+- Drape raster street, satellite, and OGC WMTS/Tiles imagery onto `Scene.Ground`
+  under extruded 3D buildings in `examples/internal/cityview`, `explorer`, and
+  `cityview3d` with exact Web Mercator UV alignment, architectural facade colors
+  (honoring OSM `building:colour`/`building:material`, vertical ground-contact
+  ambient occlusion, and base plinth outlines, with `p` toggling height-provenance
+  colors): `explorer` drapes the selected style in 3D (`S` cycles styles, `m`
+  toggles ground drape), and `cityview3d` adds `-ground`, `-pmtiles`, `-wmts`,
+  `-wmts-layer`, and `-ogc-tiles` flags.
+- Add `examples/tiles3dview` (`./bin/ntmaps-tiles3dview`), an OGC 3D Tiles 1.1
+  viewer on `nt3d/widget`, `nt3d/geo`, `nt3d/tiles3d`, and `nt3d/tiles3d/scene`
+  in WGS84 ENU meters with SSE `REPLACE`/`ADD` and implicit subtree refinement,
+  `.glb`/`.gltf`/`.b3dm` meshes and Gaussian splats (`KHR_gaussian_splatting`
+  and `.spz`), headless `-snapshot`, an offline multi-LOD Stamford sample, and
+  a live WASM browser demo (`?demo=tiles3dview`);
+  add `-wmts`, `-wmts-layer`, and `-ogc-tiles` flags to `mapview`, plus Stamford
+  and USGS WMTS imagery to `explorer`.
+- Add `tile.WMTS`, `tile.ParseWMTSCapabilities`, `tile.OpenWMTS`,
+  `tile.OGCTiles`, `tile.ParseOGCTileSet`, and `tile.OpenOGCTiles` for OGC WMTS
+  1.0.0 (RESTful and KVP) and OGC API - Tiles 1.0 raster sources in Web
+  Mercator (`GoogleMapsCompatible` / `WebMercatorQuad` / `EPSG:3857`), with
+  per-zoom `MatrixLimits` fast paths for `tile.FirstOf`, conditional disk
+  caching, optional HTTPS Bearer authentication, and fuzz targets.
+- Align `city.Projection` and `city.Around` to the WGS84 ellipsoid and local
+  East-North-Up tangent frame (`city.Geodetic`, `city.ECEFToGeodetic`,
+  `city.ENU`), verified against PROJ reference vectors in
+  `city/testdata/geo-vectors.json` so neighborhood scenes share exact meter
+  coordinates with 3D Tiles consumers.
+
+- `tile/pmtiles` reads raster archives of WebP tiles, and an archive's tile
+  size comes from its first tile when `Options.TileSize` is zero: 512-pixel
+  archives were drawn as 256, each tile over its neighbors. XYZ providers'
+  WebP tiles decode too. AVIF archives are still refused.
 - `cityview3d -export city.obj` writes the built neighborhood as a Wavefront
   OBJ file (one object per building, a ground quad and road polylines, in
   meters with vertex colors) and exits without opening a terminal. The output
@@ -16,6 +145,11 @@
   center far outside the world. A Nominatim hit whose coordinates parse as
   `NaN`, `Inf`, or out of range is now an error rather than a map center that
   crashed the renderer.
+- Update `nt3d` to v0.14.0, `ntcharts3d` to v0.4.0, `ntpicture` to v0.2.0,
+  `ntcanvas` to v0.2.0, `booba` to v0.13.0, Bubble Tea to v2.2.0, Bubbles to
+  v2.2.2, `x/ansi` to v0.12.0, and Ultraviolet, keeping `wgpu` v0.34.5 and
+  `naga` v0.20.4 for the Metal backend. Refresh checksums and dependency
+  license notices.
 
 ## v0.6.3 (2026-11-04)
 

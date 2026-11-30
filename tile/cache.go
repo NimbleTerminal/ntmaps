@@ -116,25 +116,59 @@ func freshness(h http.Header, now time.Time, fallback time.Duration) (time.Time,
 }
 
 func (l *Loader) load(ctx context.Context, src Source, id ID) (image.Image, time.Time, error) {
+	_, img, expires, err := l.loadData(ctx, src, id)
+	return img, expires, err
+}
+
+// FetchData returns a tile's encoded bytes exactly as the source supplied
+// them, through the disk cache when the Loader has one: a fresh cached tile
+// costs no request, and a stale one is revalidated. It is what a bulk
+// download resumes through. Fetches share the Loader's concurrency limit.
+// The bytes are checked to decode as an image; they skip the memory cache.
+// A source that opts out of disk caching is read directly.
+func (l *Loader) FetchData(ctx context.Context, src DataSource, id ID) ([]byte, error) {
+	if !Fetchable(src) {
+		return nil, ErrNoSource
+	}
+	select {
+	case l.sem <- struct{}{}:
+		defer func() { <-l.sem }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if policy, ok := src.(DiskCachePolicy); ok && !policy.DiskCacheable() {
+		return src.TileData(ctx, id)
+	}
+	data, _, _, err := l.loadData(ctx, src, id)
+	if err != nil {
+		return nil, err
+	}
+	if len(data) == 0 {
+		return nil, ErrNoData
+	}
+	return data, nil
+}
+
+func (l *Loader) loadData(ctx context.Context, src Source, id ID) ([]byte, image.Image, time.Time, error) {
 	// Keep each constituent's cache policy and validators separate.
 	if sources, ok := src.(firstOf); ok {
 		for _, source := range sources {
-			img, expires, err := l.load(ctx, source, id)
+			data, img, expires, err := l.loadData(ctx, source, id)
 			if !errors.Is(err, ErrNotFound) {
-				return img, expires, err
+				return data, img, expires, err
 			}
 		}
-		return nil, time.Time{}, ErrNotFound
+		return nil, nil, time.Time{}, ErrNotFound
 	}
 	ds, ok := src.(DataSource)
 	if !ok {
 		img, err := src.Tile(ctx, id)
-		return img, time.Time{}, err
+		return nil, img, time.Time{}, err
 	}
 	path := l.diskPath(src, id)
 	if policy, ok := src.(DiskCachePolicy); ok && !policy.DiskCacheable() {
 		img, err := src.Tile(ctx, id)
-		return img, time.Time{}, err
+		return nil, img, time.Time{}, err
 	}
 	var old cacheMeta
 	var data []byte
@@ -146,7 +180,7 @@ func (l *Loader) load(ctx context.Context, src Source, id ID) (image.Image, time
 		}
 		if stale != nil && time.Now().Before(old.Expires) {
 			l.touch(path)
-			return stale, old.Expires, nil
+			return data, stale, old.Expires, nil
 		}
 	}
 	var response TileResponse
@@ -162,7 +196,7 @@ func (l *Loader) load(ctx context.Context, src Source, id ID) (image.Image, time
 	}
 	if errors.Is(err, ErrNoData) {
 		img, err := src.Tile(ctx, id)
-		return img, time.Time{}, err
+		return nil, img, time.Time{}, err
 	}
 	if err != nil {
 		var he *HTTPError
@@ -171,15 +205,15 @@ func (l *Loader) load(ctx context.Context, src Source, id ID) (image.Image, time
 		retryable := (errors.As(err, &he) && he.StatusCode >= 500 && he.StatusCode <= 599) || errors.As(err, &ue) || errors.As(err, &ne)
 		if stale != nil && retryable && ctx.Err() == nil {
 			// Do not touch or rewrite failed revalidations, or extend freshness.
-			return stale, time.Now(), nil
+			return data, stale, time.Now(), nil
 		}
-		return nil, time.Time{}, err
+		return nil, nil, time.Time{}, err
 	}
 	header := cacheHeaders(response.Header)
 	img := stale
 	if response.NotModified {
 		if stale == nil {
-			return nil, time.Time{}, errors.New("tile: 304 without a cached tile")
+			return nil, nil, time.Time{}, errors.New("tile: 304 without a cached tile")
 		}
 		// Retain representation metadata, but Date/Age describe this response.
 		merged := old.Header.Clone()
@@ -195,11 +229,11 @@ func (l *Loader) load(ctx context.Context, src Source, id ID) (image.Image, time
 	} else {
 		data = response.Data
 		if len(data) > maxTileBytes {
-			return nil, time.Time{}, errors.New("tile: encoded tile exceeds byte limit")
+			return nil, nil, time.Time{}, errors.New("tile: encoded tile exceeds byte limit")
 		}
 		img, err = Decode(data)
 		if err != nil {
-			return nil, time.Time{}, err
+			return nil, nil, time.Time{}, err
 		}
 	}
 	expires, noStore := freshness(header, time.Now(), l.ttl)
@@ -207,13 +241,30 @@ func (l *Loader) load(ctx context.Context, src Source, id ID) (image.Image, time
 		if path != "" {
 			l.removeCache(path)
 		}
-		return img, time.Now(), nil
+		return data, img, time.Now(), nil
 	}
 	meta := cacheMeta{Header: header, Expires: expires}
 	if path != "" {
 		l.writeCache(path, meta, data)
 	}
-	return img, expires, nil
+	return data, img, expires, nil
+}
+
+// CachedData returns a tile's encoded bytes when the disk cache holds a
+// fresh copy. It never asks the source, so a bulk download can skip its
+// rate limit for tiles an earlier run already has.
+func (l *Loader) CachedData(src DataSource, id ID) ([]byte, bool) {
+	if l.dir == "" || !Fetchable(src) {
+		return nil, false
+	}
+	if policy, ok := src.(DiskCachePolicy); ok && !policy.DiskCacheable() {
+		return nil, false
+	}
+	meta, data := readCache(l.diskPath(src, id))
+	if len(data) == 0 || !time.Now().Before(meta.Expires) {
+		return nil, false
+	}
+	return data, true
 }
 
 // One bounded JSON line followed by encoded image bytes; the whole record is

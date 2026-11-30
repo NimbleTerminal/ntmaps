@@ -1028,12 +1028,32 @@ func (m *Model) SetTileSource(src tile.Source) tea.Cmd {
 	return m.renderMapCmd()
 }
 
-func (m *Model) setSource(src tile.Source) {
-	if p, ok := src.(tile.Provider); ok && p.UserAgent == "" && m.userAgent != "" {
-		p.UserAgent = m.userAgent
-		src = p
+func applyUserAgent(src tile.Source, ua string) tile.Source {
+	if ua == "" {
+		return src
 	}
-	m.source = src
+	switch v := src.(type) {
+	case tile.Provider:
+		if v.UserAgent == "" {
+			v.UserAgent = ua
+			return v
+		}
+	case tile.WMTS:
+		if v.UserAgent == "" {
+			v.UserAgent = ua
+			return v
+		}
+	case tile.OGCTiles:
+		if v.UserAgent == "" {
+			v.UserAgent = ua
+			return v
+		}
+	}
+	return src
+}
+
+func (m *Model) setSource(src tile.Source) {
+	m.source = applyUserAgent(src, m.userAgent)
 }
 
 // info describes the current source; a nil source has zero Info.
@@ -1048,11 +1068,7 @@ func (m *Model) SetOverlays(overlays ...tile.Source) tea.Cmd {
 	m.overlays = nil
 	for _, o := range overlays {
 		if o != nil {
-			if p, ok := o.(tile.Provider); ok && p.UserAgent == "" && m.userAgent != "" {
-				p.UserAgent = m.userAgent
-				o = p
-			}
-			m.overlays = append(m.overlays, o)
+			m.overlays = append(m.overlays, applyUserAgent(o, m.userAgent))
 		}
 	}
 	return m.renderMapCmd()

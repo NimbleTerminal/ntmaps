@@ -552,3 +552,72 @@ func TestLeafCacheBoundsDecodedEntries(t *testing.T) {
 		t.Fatal("cache hit changed accounting")
 	}
 }
+
+// webpTile is a 4×4 lossless WebP of one color, 0x2288cc, made by cwebp:
+// x/image has no WebP encoder.
+var webpTile = []byte{
+	0x52, 0x49, 0x46, 0x46, 0x1e, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50,
+	0x56, 0x50, 0x38, 0x4c, 0x11, 0x00, 0x00, 0x00, 0x2f, 0x03, 0xc0, 0x00,
+	0x00, 0x07, 0x50, 0xc4, 0x8a, 0x94, 0xb9, 0xff, 0x81, 0x88, 0xe8, 0x7f,
+	0x00, 0x00,
+}
+
+func TestArchiveOfWebPTiles(t *testing.T) {
+	tiles := map[tile.ID][]byte{}
+	for id := range flatironTiles() {
+		tiles[id] = webpTile
+	}
+	a, err := New(bytes.NewReader(buildArchive(t, tiles, fixture{tileType: TypeWebP})), Options{})
+	if err != nil {
+		t.Fatalf("a WebP archive: %v", err)
+	}
+	for id := range tiles {
+		img, err := a.Tile(context.Background(), id)
+		if err != nil {
+			t.Fatalf("tile %v: %v", id, err)
+		}
+		if got := color.RGBAModel.Convert(img.At(1, 1)).(color.RGBA); got != (color.RGBA{0x22, 0x88, 0xcc, 0xff}) {
+			t.Fatalf("tile %v pixel = %v, want 0x2288cc", id, got)
+		}
+		break
+	}
+	avif := buildArchive(t, tiles, fixture{tileType: TypeAVIF})
+	if _, err := New(bytes.NewReader(avif), Options{}); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("avif: %v, want ErrUnsupported", err)
+	}
+}
+
+func TestArchiveTakesItsTileSizeFromATile(t *testing.T) {
+	big := image.NewRGBA(image.Rect(0, 0, 512, 512))
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, big); err != nil {
+		t.Fatal(err)
+	}
+	tiles := map[tile.ID][]byte{}
+	for id := range flatironTiles() {
+		tiles[id] = buf.Bytes()
+	}
+	data := buildArchive(t, tiles, fixture{})
+	a, err := New(bytes.NewReader(data), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := a.Info().Size(); got != 512 {
+		t.Fatalf("tile size = %d, want 512 from the tiles", got)
+	}
+	// What the caller says wins, and 256 tiles stay 256.
+	if a, err = New(bytes.NewReader(data), Options{TileSize: 256}); err != nil || a.Info().Size() != 256 {
+		t.Fatalf("explicit size: %v, %d", err, a.Info().Size())
+	}
+	if a, err = New(bytes.NewReader(buildArchive(t, flatironTiles(), fixture{})), Options{}); err != nil || a.Info().Size() != 256 {
+		t.Fatalf("256 tiles: %v, %d", err, a.Info().Size())
+	}
+	// A WebP archive's size comes from its tiles too (webpTile is 4×4, not a tile size, so 256).
+	webp := map[tile.ID][]byte{}
+	for id := range flatironTiles() {
+		webp[id] = webpTile
+	}
+	if a, err = New(bytes.NewReader(buildArchive(t, webp, fixture{tileType: TypeWebP})), Options{}); err != nil || a.Info().Size() != 256 {
+		t.Fatalf("odd-sized tiles: %v, %d, want the default 256", err, a.Info().Size())
+	}
+}
