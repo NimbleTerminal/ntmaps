@@ -32,6 +32,10 @@ const (
 	// writer holds every tile in memory, so the bound is also a memory
 	// bound: at 20 kB a tile it is about 2 GB.
 	DefaultMaxTiles = 100_000
+
+	// HardMaxTiles is the most a Plan's MaxTiles may be. It stays inside
+	// what this module's own PMTiles reader will open.
+	HardMaxTiles = 250_000
 )
 
 // ErrPlan is wrapped by every error that a Plan itself is wrong.
@@ -115,8 +119,8 @@ func (p Plan) Validate() error {
 	if p.Focus == nil && len(p.Boxes) == 0 {
 		return fmt.Errorf("%w: neither a focus nor a box", ErrPlan)
 	}
-	if p.MaxTiles < 0 {
-		return fmt.Errorf("%w: max_tiles %d", ErrPlan, p.MaxTiles)
+	if p.MaxTiles < 0 || p.MaxTiles > HardMaxTiles {
+		return fmt.Errorf("%w: max_tiles %d (want 0..%d)", ErrPlan, p.MaxTiles, HardMaxTiles)
 	}
 	if f := p.Focus; f != nil {
 		if !finite(f.Lat, f.Lon) || f.Lat < -90 || f.Lat > 90 || f.Lon < -180 || f.Lon > 180 {
@@ -201,8 +205,18 @@ func (p Plan) rects() []rect {
 	return out
 }
 
+// upper is the plan's tile count before tiles named twice are merged.
+func (p Plan) upper() int64 {
+	var n int64
+	for _, r := range p.rects() {
+		n += int64(r.w) * int64(r.h)
+	}
+	return n
+}
+
 // Tiles lists the plan's tiles once each, ordered by zoom, then column,
-// then row. It fails rather than build a list over the plan's MaxTiles.
+// then row. It fails rather than build a list over the plan's MaxTiles;
+// the limit is applied before tiles named twice are merged.
 func (p Plan) Tiles() ([]tile.ID, error) {
 	if err := p.Validate(); err != nil {
 		return nil, err
@@ -211,29 +225,18 @@ func (p Plan) Tiles() ([]tile.ID, error) {
 	if limit == 0 {
 		limit = DefaultMaxTiles
 	}
-	rects := p.rects()
 	// Counting before listing keeps a careless box at zoom 24 from
-	// allocating anything. Overlaps make this an upper bound, so it is
-	// only a first gate; the exact count is checked below.
-	var upper int64
-	single := true
-	for i, r := range rects {
-		upper += int64(r.w) * int64(r.h)
-		single = single && (i == 0 || r.z != rects[i-1].z)
-	}
-	if single && upper > int64(limit) {
-		return nil, fmt.Errorf("%w: %d tiles is over the limit of %d", ErrPlan, upper, limit)
+	// allocating anything.
+	if n := p.upper(); n > int64(limit) {
+		return nil, fmt.Errorf("%w: %d tiles is over the limit of %d", ErrPlan, n, limit)
 	}
 	seen := make(map[tile.ID]struct{})
-	for _, r := range rects {
+	for _, r := range p.rects() {
 		n := 1 << uint(r.z)
 		for i := range r.w {
 			x := (r.x0 + i) % n
 			for j := range r.h {
 				seen[tile.ID{Z: r.z, X: x, Y: r.y0 + j}] = struct{}{}
-				if len(seen) > limit {
-					return nil, fmt.Errorf("%w: more than the limit of %d tiles", ErrPlan, limit)
-				}
 			}
 		}
 	}

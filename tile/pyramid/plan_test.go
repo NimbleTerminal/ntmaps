@@ -144,6 +144,7 @@ func TestPlanErrors(t *testing.T) {
 	bad := []Plan{
 		{},
 		{MaxTiles: -1, Focus: &Focus{}},
+		{MaxTiles: HardMaxTiles + 1, Focus: &Focus{}},
 		{Focus: &Focus{Lat: 91}},
 		{Focus: &Focus{Lon: nan}},
 		{Focus: &Focus{MinZoom: 3, MaxZoom: 2}},
