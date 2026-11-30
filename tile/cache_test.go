@@ -440,6 +440,16 @@ func TestFetchDataResumesThroughDiskCache(t *testing.T) {
 		t.Fatalf("source asked %d times, want 1", n)
 	}
 	l := NewLoader(Options{Dir: dir})
+	if got, ok := l.CachedData(p, ID{Z: 1, X: 0, Y: 1}); !ok || !bytes.Equal(got, want) {
+		t.Fatal("CachedData missed a fresh tile")
+	}
+	if _, ok := l.CachedData(p, ID{Z: 2, X: 0, Y: 1}); ok {
+		t.Fatal("CachedData found a tile that was never fetched")
+	}
+	expireCache(t, l, p, ID{Z: 1, X: 0, Y: 1})
+	if _, ok := l.CachedData(p, ID{Z: 1, X: 0, Y: 1}); ok {
+		t.Fatal("CachedData returned a stale tile")
+	}
 	if _, err := l.FetchData(context.Background(), p, ID{Z: 9, X: 9, Y: 9}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing tile: got %v, want ErrNotFound", err)
 	}

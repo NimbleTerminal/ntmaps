@@ -250,6 +250,23 @@ func (l *Loader) loadData(ctx context.Context, src Source, id ID) ([]byte, image
 	return data, img, expires, nil
 }
 
+// CachedData returns a tile's encoded bytes when the disk cache holds a
+// fresh copy. It never asks the source, so a bulk download can skip its
+// rate limit for tiles an earlier run already has.
+func (l *Loader) CachedData(src DataSource, id ID) ([]byte, bool) {
+	if l.dir == "" || !Fetchable(src) {
+		return nil, false
+	}
+	if policy, ok := src.(DiskCachePolicy); ok && !policy.DiskCacheable() {
+		return nil, false
+	}
+	meta, data := readCache(l.diskPath(src, id))
+	if len(data) == 0 || !time.Now().Before(meta.Expires) {
+		return nil, false
+	}
+	return data, true
+}
+
 // One bounded JSON line followed by encoded image bytes; the whole record is
 // renamed atomically so concurrent readers never pair old bytes with new metadata.
 func readCache(path string) (cacheMeta, []byte) {
