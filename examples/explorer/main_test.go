@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"image"
 	"math"
 	"reflect"
 	"strings"
@@ -13,17 +14,18 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	chart "github.com/NimbleMarkets/ntcharts3d"
-	"nimbleterminal.dev/ntmaps/internal/city"
+	"nimbleterminal.dev/ntmaps/city"
+	"nimbleterminal.dev/ntmaps/tile"
 	picture "nimbleterminal.dev/ntpicture"
 )
 
 func fixture(t *testing.T) *model {
 	t.Helper()
-	l, err := newLoader("", true)
+	l, err := newLoader("", true, city.Client{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := initialModel(0, l, chart.Software)
+	m := initialModel(0, l, chart.Software, "", true)
 	t.Cleanup(m.Close)
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
 	return m
@@ -202,5 +204,192 @@ func TestSharedTerminalSessionNotClosedByCity(t *testing.T) {
 				t.Fatalf("shared terminal session did not notify host: %#v", msg)
 			}
 		})
+	}
+}
+
+func runGroundDrape(t *testing.T, cmd tea.Cmd) groundDraped {
+	t.Helper()
+	var found *groundDraped
+	var walk func(tea.Cmd)
+	walk = func(c tea.Cmd) {
+		if c == nil || found != nil {
+			return
+		}
+		msg := c()
+		if gd, ok := msg.(groundDraped); ok {
+			found = &gd
+			return
+		}
+		v := reflect.ValueOf(msg)
+		if v.IsValid() && v.Kind() == reflect.Slice {
+			for i := 0; i < v.Len(); i++ {
+				if sub, ok := v.Index(i).Interface().(tea.Cmd); ok {
+					walk(sub)
+				}
+			}
+		}
+	}
+	walk(cmd)
+	if found == nil {
+		t.Fatal("expected groundDraped command in batch")
+	}
+	return *found
+}
+
+func TestOfflineBundledGroundDrapeAndStyleControls(t *testing.T) {
+	m := fixture(t)
+	_, loadCmd := m.Update(press("v"))
+	reply := loadReply(t, loadCmd)
+	_, batchCmd := m.Update(reply)
+	drapeMsg := runGroundDrape(t, batchCmd)
+	if drapeMsg.err != nil || drapeMsg.drape == nil || drapeMsg.drape.Zoom != 18 {
+		t.Fatalf("expected offline bundled Flatiron zoom-18 drape, got %+v err=%v", drapeMsg.drape, drapeMsg.err)
+	}
+	m.Update(drapeMsg)
+	if !m.cityPane.GroundShowing() {
+		t.Fatal("bundled ground drape not showing in 3D")
+	}
+
+	// Lowercase 's' remains backward camera flight in 3D, not style switch.
+	beforeCenter := m.cityPane.Center()
+	m.Update(press("s"))
+	if m.style != 0 || m.cityPane.Center() == beforeCenter {
+		t.Fatal("lowercase 's' in 3D must fly backward without changing style")
+	}
+
+	// 'm' toggles the 3D ground drape off and back on.
+	m.Update(press("m"))
+	if m.cityPane.GroundShowing() {
+		t.Fatal("'m' did not hide 3D ground drape")
+	}
+	m.Update(press("m"))
+	if !m.cityPane.GroundShowing() {
+		t.Fatal("'m' did not restore 3D ground drape")
+	}
+
+	// Uppercase 'S' cycles map style in 3D; in offline mode, non-archived styles clear the drape without network I/O.
+	m.Update(press("S"))
+	if m.style != 1 || m.cityPane.GroundShowing() {
+		t.Fatalf("expected style 1 with offline drape cleared, got style=%d showing=%v", m.style, m.cityPane.GroundShowing())
+	}
+}
+
+func TestOfflineBundledStamfordLoadsIn3D(t *testing.T) {
+	m := fixture(t)
+	m.list.Select(1)
+	m.syncMapToSelection()
+	enterCity(t, m)
+	if !m.cached || len(m.cityPane.Scene.Buildings) < 90 {
+		t.Fatalf("expected cached offline Stamford 3D scene, got cached=%v buildings=%d", m.cached, len(m.cityPane.Scene.Buildings))
+	}
+}
+
+type testDEMSource struct{}
+
+func (testDEMSource) Info() tile.Info {
+	return tile.Info{Name: "test-dem", Attribution: "Test DEM", TileSize: 64, MaxZoom: 14}
+}
+
+func (testDEMSource) Tile(_ context.Context, id tile.ID) (image.Image, error) {
+	img := image.NewNRGBA(image.Rect(0, 0, 64, 64))
+	ox, oy := float64(id.X*64), float64(id.Y*64)
+	for py := 0; py < 64; py++ {
+		for px := 0; px < 64; px++ {
+			lat, lng := tile.Unproject(ox+float64(px)+0.5, oy+float64(py)+0.5, id.Z, 64)
+			elev := 20.0 + (lat-40.7415)*5000.0 + (lng+73.989)*3000.0
+			img.SetNRGBA(px, py, tile.EncodeTerrariumPixel(elev))
+		}
+	}
+	return img, nil
+}
+
+func TestTerrainToggleIn3DPreservesDrapeAndRestoresFlat(t *testing.T) {
+	m := fixture(t)
+	m.Update(tea.WindowSizeMsg{Width: 150, Height: 40})
+	m.demSource = testDEMSource{}
+	m.demLocal = true
+
+	_, loadCmd := m.Update(press("v"))
+	reply := loadReply(t, loadCmd)
+	_, batchCmd := m.Update(reply)
+	drapeMsg := runGroundDrape(t, batchCmd)
+	m.Update(drapeMsg)
+	if m.cityPane.Scene.HasTerrain() {
+		t.Fatal("expected flat ground before pressing T")
+	}
+
+	_, terrainCmd := m.Update(press("T"))
+	if terrainCmd == nil {
+		t.Fatal("expected terrain build command on T")
+	}
+	msg, ok := terrainCmd().(terrainBuilt)
+	if !ok || msg.err != nil {
+		t.Fatalf("terrain build failed: %#v", msg)
+	}
+	m.Update(msg)
+	if !m.cityPane.Scene.HasTerrain() || !m.cityPane.GroundShowing() {
+		t.Fatalf("expected draped 3D terrain scene, hasTerrain=%v showing=%v", m.cityPane.Scene.HasTerrain(), m.cityPane.GroundShowing())
+	}
+	if !strings.Contains(m.cityPane.View().Content, "OSM z18 + terrain") || !strings.Contains(m.View().Content, "· terrain") {
+		t.Fatalf("expected terrain indicator in 3D HUD and footer:\n%s", m.View().Content)
+	}
+
+	// Pressing T again restores the flat ground mesh while keeping the drape.
+	m.Update(press("T"))
+	if m.cityPane.Scene.HasTerrain() || !m.cityPane.GroundShowing() {
+		t.Fatalf("expected flat draped scene after second T, hasTerrain=%v showing=%v", m.cityPane.Scene.HasTerrain(), m.cityPane.GroundShowing())
+	}
+}
+
+func runTerrainBuild(t *testing.T, cmd tea.Cmd) terrainBuilt {
+	t.Helper()
+	var found *terrainBuilt
+	var walk func(tea.Cmd)
+	walk = func(c tea.Cmd) {
+		if c == nil || found != nil {
+			return
+		}
+		msg := c()
+		if tb, ok := msg.(terrainBuilt); ok {
+			found = &tb
+			return
+		}
+		v := reflect.ValueOf(msg)
+		if v.IsValid() && v.Kind() == reflect.Slice {
+			for i := 0; i < v.Len(); i++ {
+				if sub, ok := v.Index(i).Interface().(tea.Cmd); ok {
+					walk(sub)
+				}
+			}
+		}
+	}
+	walk(cmd)
+	if found == nil {
+		t.Fatal("expected terrainBuilt command in batch")
+	}
+	return *found
+}
+
+func TestOfflineBundledHeidelbergHillsideAndRoofsIn3D(t *testing.T) {
+	m := fixture(t)
+	m.list.Select(2) // Heidelberg Castle
+	m.syncMapToSelection()
+	_, loadCmd := m.Update(press("v"))
+	reply := loadReply(t, loadCmd)
+	_, batchCmd := m.Update(reply)
+	tb := runTerrainBuild(t, batchCmd)
+	if tb.err != nil || !tb.scene.HasTerrain() {
+		t.Fatalf("expected offline bundled 3D terrain for Heidelberg, err=%v", tb.err)
+	}
+	m.Update(tb)
+	if !m.cityPane.Scene.HasTerrain() || len(m.cityPane.Scene.Buildings) < 350 {
+		t.Fatalf("expected Heidelberg 3D hillside scene, hasTerrain=%v buildings=%d", m.cityPane.Scene.HasTerrain(), len(m.cityPane.Scene.Buildings))
+	}
+	shapes := map[city.RoofShape]int{}
+	for _, b := range m.cityPane.Scene.Buildings {
+		shapes[b.Height.RoofShape]++
+	}
+	if shapes[city.RoofGabled] < 40 || shapes[city.RoofSkillion] < 5 || shapes[city.RoofPyramidal] < 2 {
+		t.Fatalf("expected rich pitched roofs in Heidelberg showcase, got %v", shapes)
 	}
 }

@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
-	"nimbleterminal.dev/ntmaps/internal/city"
+	"nimbleterminal.dev/ntmaps/city"
 )
 
 func readSource(r io.Reader) ([]byte, error) {

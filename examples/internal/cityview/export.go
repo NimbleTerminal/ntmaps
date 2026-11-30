@@ -8,15 +8,16 @@ import (
 	"strconv"
 	"strings"
 
-	"nimbleterminal.dev/ntmaps/internal/city"
+	"nimbleterminal.dev/ntmaps/city"
 )
 
 // WriteOBJ writes a built scene as Wavefront OBJ for use outside ntmaps: one
-// object per building (named "building <id>"), a "ground" quad and "roads"
-// polylines. Coordinates are east/north/up meters about the bounds' center,
-// rounded to centimeters; vertices carry the viewer's colors through the
-// common r g b extension. No normals are written, since every face is flat.
-// The output depends only on the dataset, so a bake can be reproduced exactly.
+// object per building (named "building <id>"), a "ground" quad (or terrain
+// mesh) and a width-scaled "roads" ribbon mesh. Coordinates are east/north/up
+// meters about the bounds' center, rounded to centimeters; vertices carry the
+// viewer's colors through the common r g b extension. No normals are written,
+// since every face is flat. The output depends only on the dataset, so a bake
+// can be reproduced exactly.
 func WriteOBJ(w io.Writer, d city.Dataset, scene city.Scene) error {
 	out := bufio.NewWriter(w)
 	b := d.Bounds
@@ -39,11 +40,26 @@ func WriteOBJ(w io.Writer, d city.Dataset, scene city.Scene) error {
 	}
 
 	fmt.Fprintln(out, "o ground")
-	var ground [4]int
-	for i, p := range scene.Ground {
-		ground[i] = vertex(p, groundColor)
+	if scene.HasTerrain() {
+		tm := scene.Terrain
+		corners := make([]int, len(tm.Vertices))
+		for i, v := range tm.Vertices {
+			corners[i] = vertex(v.Position, groundColor)
+		}
+		for i := 0; i+2 < len(tm.Indices); i += 3 {
+			a, b, c := corners[tm.Indices[i]], corners[tm.Indices[i+1]], corners[tm.Indices[i+2]]
+			if a == b || b == c || a == c {
+				continue
+			}
+			fmt.Fprintf(out, "f %d %d %d\n", a, b, c)
+		}
+	} else {
+		var ground [4]int
+		for i, p := range scene.Ground {
+			ground[i] = vertex(p, groundColor)
+		}
+		fmt.Fprintf(out, "f %d %d %d %d\n", ground[0], ground[1], ground[2], ground[3])
 	}
-	fmt.Fprintf(out, "f %d %d %d %d\n", ground[0], ground[1], ground[2], ground[3])
 
 	for _, building := range scene.Buildings {
 		fmt.Fprintf(out, "o building %s\n", oneLine(building.ID))
@@ -61,25 +77,20 @@ func WriteOBJ(w io.Writer, d city.Dataset, scene city.Scene) error {
 		}
 	}
 
-	if len(scene.Roads) > 0 {
+	ribbons := buildStreetRibbonMesh(scene)
+	if len(ribbons.Indices) > 0 {
 		fmt.Fprintln(out, "o roads")
-	}
-	for _, road := range scene.Roads {
-		corners := make([]int, 0, len(road))
-		for _, p := range road {
-			i := vertex(p, roadColor)
-			if n := len(corners); n == 0 || corners[n-1] != i {
-				corners = append(corners, i)
+		corners := make([]int, len(ribbons.Vertices))
+		for i, v := range ribbons.Vertices {
+			corners[i] = vertex(v.Position, v.Color)
+		}
+		for i := 0; i+2 < len(ribbons.Indices); i += 3 {
+			a, b, c := corners[ribbons.Indices[i]], corners[ribbons.Indices[i+1]], corners[ribbons.Indices[i+2]]
+			if a == b || b == c || a == c {
+				continue
 			}
+			fmt.Fprintf(out, "f %d %d %d\n", a, b, c)
 		}
-		if len(corners) < 2 {
-			continue
-		}
-		out.WriteString("l")
-		for _, i := range corners {
-			fmt.Fprintf(out, " %d", i)
-		}
-		out.WriteString("\n")
 	}
 	return out.Flush()
 }

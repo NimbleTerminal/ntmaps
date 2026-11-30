@@ -1,7 +1,8 @@
 // Package pmtiles reads raster tiles from a PMTiles v3 archive, a single
 // file holding a whole tile set, from a local file or over HTTP range
 // requests. An Archive is a tile.Source, so it is a drop-in for the
-// online providers and makes ntmaps usable with no network at all.
+// online providers and makes ntmaps usable with no network at all. RawArchive
+// exposes decompressed raster or MVT bytes for consumers with their own decoder.
 //
 // The format is specified at https://github.com/protomaps/PMTiles. This
 // reader supports archives whose directories and tiles are stored
@@ -145,7 +146,9 @@ type Options struct {
 	// URL's last path element.
 	Name string
 
-	// TileSize is the pixel size of the archive's tiles. Zero means 256.
+	// TileSize is the pixel size of the archive's tiles. Zero means the
+	// size of the archive's first tile, when it is a square power of two
+	// from 64 to tile.MaxTileEdge, else 256: the header does not say.
 	TileSize int
 
 	// Attribution overrides the archive metadata's attribution.
@@ -201,6 +204,10 @@ type Archive struct {
 // New reads the header, root directory, and metadata from r. Pass the
 // zero Options for defaults.
 func New(r io.ReaderAt, o Options) (*Archive, error) {
+	return newArchive(r, o, false)
+}
+
+func newArchive(r io.ReaderAt, o Options, raw bool) (*Archive, error) {
 	hb := make([]byte, HeaderSize)
 	if _, err := r.ReadAt(hb, 0); err != nil {
 		return nil, fmt.Errorf("pmtiles: read header: %w", err)
@@ -210,7 +217,11 @@ func New(r io.ReaderAt, o Options) (*Archive, error) {
 		return nil, err
 	}
 	switch h.TileType {
-	case TypePNG, TypeJPEG, TypeUnknown:
+	case TypeMVT:
+		if !raw {
+			return nil, fmt.Errorf("%w: MVT tiles require OpenRaw or NewRaw and a vector renderer", ErrUnsupported)
+		}
+	case TypePNG, TypeJPEG, TypeWebP, TypeUnknown:
 	default:
 		return nil, fmt.Errorf("%w: tile type %d is not a raster this reader decodes", ErrUnsupported, h.TileType)
 	}
@@ -230,6 +241,9 @@ func New(r io.ReaderAt, o Options) (*Archive, error) {
 		return nil, fmt.Errorf("pmtiles: root directory: %w", err)
 	}
 	a.root = root
+	if o.TileSize <= 0 && !raw {
+		o.TileSize = a.firstTileSize()
+	}
 
 	attribution := o.Attribution
 	if attribution == "" {
@@ -246,6 +260,37 @@ func New(r io.ReaderAt, o Options) (*Archive, error) {
 		a.info.Name = "pmtiles"
 	}
 	return a, nil
+}
+
+// firstTileSize is the edge of the archive's first stored tile, read from
+// its header only, when it is a square power of two from 64 to
+// tile.MaxTileEdge; else 0, the default size. An archive's tiles share a size.
+func (a *Archive) firstTileSize() int {
+	entries := a.root
+	for depth := 0; depth < 4 && len(entries) > 0; depth++ {
+		e := entries[0]
+		if e.RunLength == 0 {
+			leaf, err := a.leaf(e)
+			if err != nil {
+				return 0
+			}
+			entries = leaf
+			continue
+		}
+		data, err := a.read(a.header.TileDataOffset, e.Offset, uint64(e.Length), a.maxTile)
+		if err != nil {
+			return 0
+		}
+		if data, err = decompress(data, a.header.TileCompression, a.maxTile); err != nil {
+			return 0
+		}
+		c, _, err := image.DecodeConfig(bytes.NewReader(data))
+		if err != nil || c.Width != c.Height || c.Width < 64 || c.Width > tile.MaxTileEdge || c.Width&(c.Width-1) != 0 {
+			return 0
+		}
+		return c.Width
+	}
+	return 0
 }
 
 func supportedCompression(c uint8) bool {

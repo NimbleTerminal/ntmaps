@@ -55,10 +55,10 @@ func Render(ctx context.Context, o RenderOptions) (image.Image, error) {
 	if o.Width <= 0 || o.Height <= 0 {
 		return nil, fmt.Errorf("ntmaps: render size %d×%d must be positive", o.Width, o.Height)
 	}
-	src := o.Source
-	if p, ok := src.(tile.Provider); ok && p.UserAgent == "" && o.UserAgent != "" {
-		p.UserAgent = o.UserAgent
-		src = p
+	src := applyUserAgent(o.Source, o.UserAgent)
+	overlays := make([]tile.Source, len(o.Overlays))
+	for i, ov := range o.Overlays {
+		overlays[i] = applyUserAgent(ov, o.UserAgent)
 	}
 	info := infoOf(src)
 	if o.Bounds != nil {
@@ -77,7 +77,7 @@ func Render(ctx context.Context, o RenderOptions) (image.Image, error) {
 
 	cx, cy, _ := tile.Project(o.Lat, o.Lng, o.Zoom, info.Size())
 	geom := viewGeometry{
-		source: src, overlays: o.Overlays, zoom: o.Zoom, w: o.Width, h: o.Height, cx: cx, cy: cy,
+		source: src, overlays: overlays, zoom: o.Zoom, w: o.Width, h: o.Height, cx: cx, cy: cy,
 		markers: o.Markers, paths: o.Paths,
 		cellRectW: o.Width, cellRectH: o.Height, noAttribution: o.NoAttribution,
 	}

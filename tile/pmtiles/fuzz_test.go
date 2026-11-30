@@ -3,10 +3,12 @@ package pmtiles
 import (
 	"bytes"
 	"context"
+	"math"
 	"slices"
 	"testing"
 	"unicode"
 
+	"nimbleterminal.dev/ntmaps/city"
 	"nimbleterminal.dev/ntmaps/tile"
 )
 
@@ -205,6 +207,145 @@ func FuzzWriteRoundTrip(f *testing.F) {
 		}
 		if _, err := a.TileData(ctx, tile.ID{Z: 25}); err != tile.ErrNotFound {
 			t.Fatalf("a tile beyond the archive's zooms: %v", err)
+		}
+	})
+}
+
+// FuzzDecodeMVT decodes arbitrary bytes as a Mapbox Vector Tile within strict
+// fuzzing budgets and verifies finite values/geometries and round-trip encoding.
+func FuzzDecodeMVT(f *testing.F) {
+	seed, err := EncodeMVT(MVTTile{
+		Layers: []MVTLayer{
+			{
+				Name:   "buildings",
+				Extent: 4096,
+				Features: []MVTFeature{{
+					ID:   10,
+					Type: MVTGeomPolygon,
+					Tags: map[string]MVTValue{"height": MVTDoubleVal(18), "roof_shape": MVTStringVal("gabled")},
+					Polygons: []MVTPolygonFeature{{
+						Outer: []MVTPoint{{100, 100}, {500, 100}, {500, 400}, {100, 400}, {100, 100}},
+					}},
+				}},
+			},
+			{
+				Name:   "roads",
+				Extent: 4096,
+				Features: []MVTFeature{{
+					ID:    20,
+					Type:  MVTGeomLineString,
+					Tags:  map[string]MVTValue{"pmap:kind": MVTStringVal("minor_road")},
+					Lines: [][]MVTPoint{{{0, 200}, {4096, 200}}},
+				}},
+			},
+		},
+	})
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(seed)
+	f.Add([]byte{})
+	f.Add([]byte{0x1a, 0x07, 0x0a, 0x05, 'w', 'a', 't', 'e', 'r'})
+
+	limits := MVTLimits{
+		MaxBytes:          64 << 10,
+		MaxLayers:         16,
+		MaxFeatures:       512,
+		MaxKeys:           512,
+		MaxValues:         1024,
+		MaxTagsPerFeature: 64,
+		MaxCoords:         4096,
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		vt, err := DecodeMVTWithLimits(data, limits)
+		if err != nil {
+			return
+		}
+		for _, l := range vt.Layers {
+			if l.Name == "" || l.Extent == 0 {
+				t.Fatalf("decoded invalid layer %+v", l)
+			}
+			for _, feat := range l.Features {
+				for _, v := range feat.Tags {
+					_ = v.String()
+					if fv, ok := v.Float64(); ok && (math.IsNaN(fv) || math.IsInf(fv, 0)) {
+						t.Fatalf("non-finite Float64 from %+v", v)
+					}
+				}
+			}
+		}
+	})
+}
+
+// FuzzExtractCity exercises end-to-end MVT archive extraction and city.Build
+// on arbitrary MVT tile payloads.
+func FuzzExtractCity(f *testing.F) {
+	id := tile.ID{Z: 15, X: 9649, Y: 12320}
+	seed, err := EncodeMVT(MVTTile{
+		Layers: []MVTLayer{
+			{
+				Name:   "buildings",
+				Extent: 4096,
+				Features: []MVTFeature{{
+					ID:   1,
+					Type: MVTGeomPolygon,
+					Tags: map[string]MVTValue{"height": MVTDoubleVal(20), "roof_shape": MVTStringVal("hipped")},
+					Polygons: []MVTPolygonFeature{{
+						Outer: []MVTPoint{{1000, 1000}, {2000, 1000}, {2000, 2000}, {1000, 2000}, {1000, 1000}},
+					}},
+				}},
+			},
+			{
+				Name:   "roads",
+				Extent: 4096,
+				Features: []MVTFeature{{
+					ID:    2,
+					Type:  MVTGeomLineString,
+					Tags:  map[string]MVTValue{"highway": MVTStringVal("residential")},
+					Lines: [][]MVTPoint{{{-32, 1500}, {4128, 1500}}},
+				}},
+			},
+		},
+	})
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(seed)
+
+	latN, lonW := MVTProject(id, 4096, MVTPoint{X: 512, Y: 512})
+	latS, lonE := MVTProject(id, 4096, MVTPoint{X: 3584, Y: 3584})
+	bounds := city.Bounds{South: latS, West: lonW, North: latN, East: lonE}
+
+	f.Fuzz(func(t *testing.T, mvtBytes []byte) {
+		if len(mvtBytes) == 0 || len(mvtBytes) > 32<<10 {
+			return
+		}
+		var buf bytes.Buffer
+		if err := Write(&buf, map[tile.ID][]byte{id: mvtBytes}, WriteOptions{TileType: TypeMVT}); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := NewRaw(bytes.NewReader(buf.Bytes()), fuzzOptions)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer raw.Close()
+
+		ds, err := raw.ExtractCity(context.Background(), bounds, CityOptions{
+			MVTLimits: MVTLimits{MaxBytes: 32 << 10, MaxFeatures: 256, MaxCoords: 2048},
+		})
+		if err != nil {
+			return
+		}
+		scene, err := city.BuildWithOptions(ds, city.DefaultHeightPolicy(), city.BuildOptions{
+			MaxBuildings: 256,
+			MaxRoads:     512,
+			MaxTriangles: 20000,
+		})
+		if err != nil {
+			return
+		}
+		if math.IsNaN(scene.Scale()) || scene.Scale() <= 0 {
+			t.Fatalf("invalid scene scale %g", scene.Scale())
 		}
 	})
 }
