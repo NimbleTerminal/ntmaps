@@ -159,7 +159,7 @@ func TestBakeFromPicturesAndVectors(t *testing.T) {
 	} {
 		job := filepath.Join(dir, name+".json")
 		writeFile(t, job, `{"plan":{"name":"`+name+`","focus":{"lat":40.757,"lon":-73.9862,"min_zoom":0,"max_zoom":4}},
-			"source":`+source+`,"overview":{"width":64,"height":32},"encode":{"format":"png"}}`)
+			"source":`+source+`,"overview":{"width":64,"height":32},"encode":{"format":"`+map[string]string{"raster": "webp", "vector": "png"}[name]+`"}}`)
 		out := filepath.Join(dir, "out-"+name)
 		if code, o, e := cli(t, "bake", "-quiet", "-no-cache", "-o", out, job); code != 0 {
 			t.Fatalf("%s: code %d\n%s%s", name, code, o, e)

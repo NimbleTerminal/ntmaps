@@ -32,10 +32,14 @@ var ErrCheck = errors.New("pyramid: check failed")
 // no timestamp, so that baking twice gives the same file; a source's Date
 // is where the caller says when its data is from.
 type Provenance struct {
-	Version  int            `json:"version"`
-	Tool     string         `json:"tool"`
-	Plan     Plan           `json:"plan"`
-	Encode   *Encode        `json:"encode,omitempty"`
+	Version int     `json:"version"`
+	Tool    string  `json:"tool"`
+	Plan    Plan    `json:"plan"`
+	Encode  *Encode `json:"encode,omitempty"`
+	// Encoder names the encoder and version that wrote re-encoded and
+	// overzoomed tiles. The same job gives the same bytes only with the
+	// same encoder.
+	Encoder  string         `json:"encoder,omitempty"`
 	Overview *Overview      `json:"overview,omitempty"`
 	Sources  []SourceRecord `json:"sources"`
 	// Tiles is what the plan selects. The archive holds all of them but

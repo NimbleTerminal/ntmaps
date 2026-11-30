@@ -90,7 +90,9 @@ tasks:
   build-cmds:
     desc: 'Build the commands'
     cmds:
-      - go build -mod=readonly -o bin/ntmaps-pyramid ./cmd/ntmaps-pyramid
+      # nodynamic: always the bundled libwebp, so WebP output is the same on
+      # every machine and never depends on a libwebp that happens to be installed.
+      - go build -mod=readonly -tags nodynamic -o bin/ntmaps-pyramid ./cmd/ntmaps-pyramid
 
   clean:
     desc: 'Clean built examples'

@@ -17,6 +17,7 @@ import (
 	"nimbleterminal.dev/ntmaps/tile/latlongrid"
 	"nimbleterminal.dev/ntmaps/tile/pmtiles"
 	"nimbleterminal.dev/ntmaps/tile/pyramid"
+	_ "nimbleterminal.dev/ntmaps/tile/pyramid/webp" // lets a job encode WebP
 	"nimbleterminal.dev/ntmaps/tile/rasterfile"
 	"nimbleterminal.dev/ntmaps/tile/vectordraw"
 )

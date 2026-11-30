@@ -230,6 +230,9 @@ func Bake(ctx context.Context, j Job) (*Result, error) {
 		p.Missing = j.Missing
 	}
 	p.Overzoomed, p.Skipped = overzoomed, skipped
+	if j.Encode != nil || len(overzoomed) > 0 {
+		p.Encoder = kind.encoder
+	}
 	for i, s := range sources {
 		rec := SourceRecord{Source: s, Role: "fallback", Supplied: summarize(used[i])}
 		if i == 0 {

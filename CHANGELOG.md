@@ -13,7 +13,18 @@
   and the SHA-256 of every output. `Check` verifies an archive against it
   offline. Optional JPEG or PNG re-encoding and a whole-Earth latitude and
   longitude overview image. Output is byte-identical for the same job and
-  source bytes. This replaces `internal/tools/pmtiles-fetch`.
+  source bytes. A tile every source reports it does not have fails the bake
+  by default; `Job.Missing` declares `overzoom` (enlarge the nearest
+  shallower tile of a declared source) or `skip` instead, and the provenance
+  file lists each such tile. This replaces `internal/tools/pmtiles-fetch`.
+- Add `tile/pyramid/webp`, which lets a bake write WebP tiles through
+  `github.com/gen2brain/webp` (a new dependency of the module, with no cgo;
+  build with `-tags nodynamic` for output that does not depend on an
+  installed libwebp), and `pyramid.RegisterEncoder`.
+- Add a `{bbox}` placeholder to `tile.Provider` URL templates: the tile's box
+  in Web Mercator meters, for WMS `GetMap` and ArcGIS `export` services.
+- `internal/tools/notices` now also covers the root module's commands, and
+  the libwebp license bundled in `github.com/gen2brain/webp`.
 - Add `tile/rasterfile`: large latitude and longitude pictures on disk (one
   whole-Earth picture, a picture with bounds, or several that tile together)
   as a `tile.Source`, holding one decoded picture at a time by default.

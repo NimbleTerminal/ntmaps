@@ -7,6 +7,7 @@ import (
 	"image/draw"
 	"image/jpeg"
 	"image/png"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -17,9 +18,11 @@ import (
 // Encode re-encodes tiles into one format. Without it tiles are stored as
 // the source sent them, which then must all be one format.
 type Encode struct {
-	// Format is "jpeg" or "png".
+	// Format is "jpeg" or "png", or "webp" in a program that imports
+	// nimbleterminal.dev/ntmaps/tile/pyramid/webp.
 	Format string `json:"format"`
-	// Quality is the JPEG quality, 1 to 100. Zero means 85.
+	// Quality is the JPEG or WebP quality, 1 to 100. Zero means 85 for
+	// JPEG and 80 for WebP.
 	Quality int `json:"quality,omitempty"`
 	// Always re-encodes a tile that already is in Format. Without it such
 	// a tile is kept byte for byte, which avoids a second lossy pass.
@@ -31,13 +34,38 @@ type format struct {
 	kind   uint8 // a pmtiles tile type
 	ext    string
 	encode func(img image.Image, fill image.Image, quality int) ([]byte, error)
+	// encoder names what encode is, for the provenance file.
+	encoder string
 }
 
 var formats = map[string]format{
-	"jpeg": {name: "jpeg", kind: pmtiles.TypeJPEG, ext: "jpg", encode: encodeJPEG},
-	"png":  {name: "png", kind: pmtiles.TypePNG, ext: "png", encode: encodePNG},
-	// WebP tiles pass through; nothing here writes them.
+	"jpeg": {name: "jpeg", kind: pmtiles.TypeJPEG, ext: "jpg", encode: encodeJPEG, encoder: "Go image/jpeg, " + runtime.Version()},
+	"png":  {name: "png", kind: pmtiles.TypePNG, ext: "png", encode: encodePNG, encoder: "Go image/png, " + runtime.Version()},
+	// WebP tiles pass through. Writing them needs an encoder, which
+	// importing nimbleterminal.dev/ntmaps/tile/pyramid/webp registers.
 	"webp": {name: "webp", kind: pmtiles.TypeWebP, ext: "webp"},
+}
+
+// Encoder writes an image as one tile. quality is 1 to 100, or 0 for the
+// encoder's default.
+type Encoder func(img image.Image, quality int) ([]byte, error)
+
+// RegisterEncoder supplies the encoder for "webp", the one format this
+// package stores but cannot write itself. description names the encoder
+// and its version for the provenance file, since the bytes depend on it.
+// Call it from an init function: it is not safe to call during a bake.
+func RegisterEncoder(name, description string, enc Encoder) error {
+	f, ok := formats[name]
+	if !ok || enc == nil {
+		return fmt.Errorf("pyramid: no tile format %q to register an encoder for", name)
+	}
+	if f.encode != nil {
+		return fmt.Errorf("pyramid: format %q already has an encoder", name)
+	}
+	f.encode = func(img image.Image, _ image.Image, quality int) ([]byte, error) { return enc(img, quality) }
+	f.encoder = description
+	formats[name] = f
+	return nil
 }
 
 func formatNames() string {

@@ -251,7 +251,7 @@ service; no performance or cache-hit guarantee is assumed.
 **You are responsible for the terms of the service you point this at.** Many public tile servers forbid bulk downloads. The defaults are gentle (two requests at a time, two a second, the ntmaps user agent), but gentle is not the same as permitted. The tool carries the attribution and terms text you give it into its outputs; it does not read or judge them.
 
 ```sh
-go install nimbleterminal.dev/ntmaps/cmd/ntmaps-pyramid@latest
+go install -tags nodynamic nimbleterminal.dev/ntmaps/cmd/ntmaps-pyramid@latest
 ntmaps-pyramid plan  job.json                 # tile count per zoom and a size estimate; fetches nothing
 ntmaps-pyramid bake  -o out job.json          # archive, overview and provenance file
 ntmaps-pyramid check out/city.provenance.json # offline: hashes, and every planned tile present
@@ -269,6 +269,7 @@ A job is JSON; unknown members are errors and relative paths are relative to the
   "source": {"name": "ortho", "kind": "wmts", "url": "https://example.test/WMTSCapabilities.xml",
              "layer": "ortho", "date": "2024", "attribution": "…", "terms": "…"},
   "fallbacks": [],
+  "missing": "overzoom",
   "encode": {"format": "jpeg", "quality": 85},
   "overview": {"width": 2048, "height": 1024},
   "fetch": {"concurrency": 2, "rate": 2, "retries": 4}
@@ -276,17 +277,18 @@ A job is JSON; unknown members are errors and relative paths are relative to the
 ```
 
 - **Plan.** A `focus` keeps a `span` by `span` block of tiles (default 4) around one point at every zoom, so each level covers half the width of the one above: all that a camera falling toward the point sees. `boxes` keep plain areas at zoom ranges; west greater than east crosses the date line. A plan is limited to `max_tiles` (default 100,000, at most 250,000), because the archive is assembled in memory.
-- **No silent substitution.** A tile the source cannot supply fails the bake. Only sources listed under `fallbacks` are ever tried instead, and the provenance file names every tile each one supplied.
+- **No silent substitution.** Only sources listed under `fallbacks` are ever tried in place of the source, and the provenance file names every tile each one supplied.
+- **Tiles no source has.** A service stops at some zoom, or does not cover some place, and says so (not found). What then is yours to declare with `"missing"`: `"error"` (the default) fails the bake; `"overzoom"` makes the tile by enlarging the nearest shallower tile a declared source does have, up to six levels above, so the pixels are that source's own; `"skip"` leaves it out of the archive. Either way the provenance file lists every such tile, and `check` verifies the archive against that list. A source that fails to answer (a server error, a timeout) is never treated as missing: after its retries the bake fails.
 - **Resumable.** Tiles are fetched through the [disk tile cache](#disk-tile-cache) (`-cache`), with retries and backoff; a second run asks the server only for what is missing.
 - **Deterministic.** The same job over the same source bytes gives byte-identical files, with one Go toolchain (the JPEG and PNG encoders are Go's). The provenance file has no timestamp for that reason; a source's `date` is where you say when its data is from.
-- **Encoding.** Without `encode`, tiles are stored as the source sent them and must all be one format. With it they become JPEG or PNG; a tile already in that format is kept byte for byte unless `"always": true`. WebP tiles pass through; nothing here writes WebP.
+- **Encoding.** Without `encode`, tiles are stored as the source sent them and must all be one format. With it they become JPEG, PNG or WebP; a tile already in that format is kept byte for byte unless `"always": true`. The provenance file names the encoder. WebP is written by libwebp through `github.com/gen2brain/webp` (no cgo), which a program opts into by importing `nimbleterminal.dev/ntmaps/tile/pyramid/webp`; `ntmaps-pyramid` does. That library carries its own libwebp but prefers a shared one when the machine has it, and versions differ in the bytes they write, so build with `-tags nodynamic` for WebP that is identical everywhere (`task build` does).
 - **Overview.** A whole-Earth picture in plain latitude and longitude for a globe. Sources that hold the polar caps (`raster`, `vector`) draw them; for tile services the row at the Web Mercator limit, about 85 degrees, is repeated to the pole.
 
 Source kinds:
 
 | `kind` | What it reads |
 | --- | --- |
-| `xyz` | `url` template with `{z}`, `{x}`, `{y}` |
+| `xyz` | `url` template with `{z}`, `{x}`, `{y}`; or with `{bbox}`, the tile's box in Web Mercator meters, for a service that draws any box on request, such as a WMS `GetMap` (`CRS=EPSG:3857&BBOX={bbox}&WIDTH=256&HEIGHT=256`) or an ArcGIS `export` |
 | `wmts` | `url` of a capabilities document, or a tile template with `{TileMatrix}`, `{TileRow}`, `{TileCol}`; `layer`, `style`, `tile_matrix_set`, `format`, `dimensions` |
 | `ogc-tiles` | `url` of an OGC API tileset |
 | `pmtiles` | `url`: a file path or an address |
