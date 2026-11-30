@@ -313,6 +313,29 @@ Source kinds:
      "point": {"color": "#ffe9a8", "radius": 1,
                "scale": {"attribute": "POP_MAX", "type": "sqrt", "domain": [100000, 20000000],
                          "radius": [0.6, 4], "brightness": [0.4, 1]}}}
+## Georeferencing a 3D capture
+
+A 3D capture (a scan, a photogrammetry model) arrives in its own arbitrary frame and scale. `georef` fits the similarity transform that places it in a local east, north, up frame on the Earth, from three or more points known in both, and writes it as a small file other programs read without importing ntmaps.
+
+```sh
+go install nimbleterminal.dev/ntmaps/cmd/ntmaps-georef@latest
+ntmaps-georef -pairs points.txt -origin lat,lon,height -o capture.georef.json
+```
+
+`points.txt` has one control point a line: `x y z` in the capture's frame, then the same point's latitude, longitude and height in meters above the WGS84 ellipsoid (spaces, tabs or commas; `#` starts a comment). The command prints each point's residual and the overall RMS; `-max-rms` refuses a fit worse than a threshold. Fewer than three points, or points all in one line, are an error (`georef.ErrDegenerate`). A mirrored capture cannot be fitted by a rotation and shows as large residuals.
+
+```json
+{
+  "version": 1,
+  "origin": { "lat": 0.0, "lon": 0.0, "height": 0.0 },
+  "frame": "enu",
+  "scale": 1.0,
+  "rotation": [0, 0, 0, 1],
+  "translation": [0, 0, 0],
+  "source": "control-points",
+  "residual_rms_m": 0.0,
+  "control_points": [
+    { "local": [0, 0, 0], "geodetic": [0.0, 0.0, 0.0], "residual_m": 0.0 }
   ]
 }
 ```
@@ -338,6 +361,7 @@ ntmaps-district -footprints buildings.geojson \
 - **Outputs.** The glb has a node and mesh per grid square (`-cell`, default 500 m), vertex colors, no textures, the attribution in `asset.copyright`, and a per-vertex `_RISE` attribute that is 0 at a building's base and 1 at its roof. `<name>.district.json` beside it records the origin, the frame and how it maps onto glTF's axes, the source's vertical datum, the offset applied, the attribution, the cells and the report; the same record is the glb scene's `extras`. Both files are deterministic.
 
 The glb and 3D Tiles writers the city viewer uses (`WriteGLB`, `EncodeGLB`, `Bake3DTiles`, `Write3DTiles`) now live in `city/bake`, where any program can import them. `city.BuildOptions` already takes `MaxBuildings`, `MaxRoads` and `MaxTriangles` for scenes larger than the neighborhood defaults.
+`origin` is WGS84 with ellipsoidal height in meters. A capture point `p` maps to meters east, north and up of it as `scale * rotate(rotation, p) + translation`, where `rotation` is a unit quaternion in x, y, z, w order; a control point's `geodetic` is latitude, longitude, ellipsoidal height. Use the same origin as a district glb's sidecar to put a capture in that district's frame. In Go: `georef.Solve`, `Transform.Apply`, `Transform.Geodetic`, `georef.Read` and `Transform.Write`.
 
 ## Render modes
 

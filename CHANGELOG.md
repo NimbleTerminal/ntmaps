@@ -57,6 +57,12 @@
   from `examples/internal/cityview` into the importable `city/bake`; the
   examples use it through aliases. `bake.EncodeParts` and `bake.Part` write
   any meshes as a glb, with an optional float vertex attribute.
+- Add `georef` and the `ntmaps-georef` command: a least-squares similarity
+  transform (scale, rotation, translation) from three or more control point
+  pairs, placing a capture in its own frame into a local east, north, up
+  frame; per-point residuals and the RMS; an error for too few or collinear
+  points; and a versioned JSON georeference file (`georef.Read`,
+  `Transform.Write`) that other programs read without importing ntmaps.
 - Add a zero-dependency Mapbox Vector Tile 2.1 wire decoder/encoder and offline
   `city.Dataset` extractor to `tile/pmtiles` (`DecodeMVT`, `DecodeMVTWithLimits`,
   `EncodeMVT`, `MVTProject`, `RawArchive.ReadMVT`, `RawArchive.ExtractCity`, and
