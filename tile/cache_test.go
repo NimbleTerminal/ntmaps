@@ -409,3 +409,48 @@ func TestCache304WithoutHeadersAndNoStoreTransition(t *testing.T) {
 		srv.Close()
 	}
 }
+
+func TestFetchDataResumesThroughDiskCache(t *testing.T) {
+	want := cachePNG(t, 77)
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if strings.HasSuffix(r.URL.Path, "/9/9/9") {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Cache-Control", "max-age=3600")
+		_, _ = w.Write(want)
+	}))
+	defer srv.Close()
+	p := Provider{Name: "bulk", URL: srv.URL + "/{z}/{x}/{y}", Attribution: "test"}
+	dir := t.TempDir()
+	for run := range 2 {
+		// A second Loader stands for a second run of a bulk download.
+		l := NewLoader(Options{Dir: dir, DiskCap: -1, MemoryCap: -1})
+		got, err := l.FetchData(context.Background(), p, ID{Z: 1, X: 0, Y: 1})
+		if err != nil {
+			t.Fatalf("run %d: %v", run, err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Fatalf("run %d: bytes differ from the source's", run)
+		}
+	}
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("source asked %d times, want 1", n)
+	}
+	l := NewLoader(Options{Dir: dir})
+	if _, err := l.FetchData(context.Background(), p, ID{Z: 9, X: 9, Y: 9}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing tile: got %v, want ErrNotFound", err)
+	}
+	if _, err := l.FetchData(context.Background(), Provider{}, ID{}); !errors.Is(err, ErrNoSource) {
+		t.Fatalf("invalid source: got %v, want ErrNoSource", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	full := NewLoader(Options{Concurrency: 1})
+	full.sem <- struct{}{}
+	if _, err := full.FetchData(ctx, p, ID{Z: 1}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled: got %v", err)
+	}
+}
