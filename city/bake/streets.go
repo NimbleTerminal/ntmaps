@@ -1,4 +1,4 @@
-package cityview
+package bake
 
 import (
 	"image/color"
@@ -8,10 +8,10 @@ import (
 )
 
 var (
-	driveableColor = color.RGBA{R: 68, G: 78, B: 88, A: 255}
-	plazaColor     = color.RGBA{R: 114, G: 118, B: 122, A: 255}
-	footwayColor   = color.RGBA{R: 102, G: 112, B: 120, A: 255}
-	crosswalkColor = color.RGBA{R: 150, G: 158, B: 166, A: 255}
+	DriveableColor = color.RGBA{R: 68, G: 78, B: 88, A: 255}
+	PlazaColor     = color.RGBA{R: 114, G: 118, B: 122, A: 255}
+	FootwayColor   = color.RGBA{R: 102, G: 112, B: 120, A: 255}
+	CrosswalkColor = color.RGBA{R: 150, G: 158, B: 166, A: 255}
 )
 
 func defaultHighwayWidth(hw string) float64 {
@@ -47,10 +47,10 @@ func resolveWayWidth(w city.Way, fallback float64) float64 {
 	return defaultHighwayWidth(w.Highway)
 }
 
-// buildStreetRibbonMesh compiles categorized street, plaza, sidewalk/footway,
+// StreetRibbonMesh compiles categorized street, plaza, sidewalk/footway,
 // and crosswalk ways into width-scaled, terrain-draped 3D ribbon geometry
 // with smooth intersection caps at shared OSM nodes.
-func buildStreetRibbonMesh(scene city.Scene) city.Mesh {
+func StreetRibbonMesh(scene city.Scene) city.Mesh {
 	var out city.Mesh
 	hasTerrain := scene.HasTerrain()
 	cellStep := 8.0
@@ -188,15 +188,15 @@ func buildStreetRibbonMesh(scene city.Scene) city.Mesh {
 		}
 	}
 
-	emitWays(scene.Driveable, 0, 0.015, driveableColor, false)
-	emitWays(scene.Plazas, 4.5, 0.025, plazaColor, false)
-	emitWays(scene.Footways, 1.8, 0.032, footwayColor, true)
-	emitWays(scene.Sidewalks, 1.8, 0.032, footwayColor, false)
-	emitWays(scene.Crosswalks, 2.4, 0.045, crosswalkColor, false)
+	emitWays(scene.Driveable, 0, 0.015, DriveableColor, false)
+	emitWays(scene.Plazas, 4.5, 0.025, PlazaColor, false)
+	emitWays(scene.Footways, 1.8, 0.032, FootwayColor, true)
+	emitWays(scene.Sidewalks, 1.8, 0.032, FootwayColor, false)
+	emitWays(scene.Crosswalks, 2.4, 0.045, CrosswalkColor, false)
 
 	// Fallback for datasets containing only uncategorized highway tags (e.g. cycleway/track).
 	if len(out.Indices) == 0 && len(scene.Roads) > 0 {
-		fallback := city.BuildRibbonMesh(scene.Roads, 2.2, 0.02, roadColor)
+		fallback := city.BuildRibbonMesh(scene.Roads, 2.2, 0.02, RoadColor)
 		return fallback
 	}
 	return out
