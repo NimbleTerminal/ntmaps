@@ -144,15 +144,7 @@ func (s *runStats) addGLB(kind worldtiles.Kind, tile worldtiles.Tile, bytes, spl
 	}
 }
 
-// printReport writes the run's report: this run's cells and totals, then
-// the whole dataset's totals from its manifests, its overview and the
-// files in out. "this run" and "splats" count the cells baked; the overview
-// has its own line, for the whole dataset's whether this run built it or
-// kept it. The leaves, each tileset's level lines and total, and the
-// largest glbs are of what this run wrote: the cells' tiles and, when it
-// built the overview, levels 4 to 7. A single dataset's level lines are
-// "L<n>" and "all"; a split dataset's name the tileset first.
-func printReport(w io.Writer, s *runStats, out string, ms []worldtiles.Manifest, ov overviewResult, generator string, wall time.Duration) {
+func printCells(w io.Writer, s *runStats, generator string) {
 	fmt.Fprintf(w, "generator   %s\n", generator)
 	rebaked := ""
 	if s.roofsRebaked > 0 {
@@ -163,6 +155,18 @@ func printReport(w io.Writer, s *runStats, out string, ms []worldtiles.Manifest,
 		fmt.Fprintf(w, ", %d not finished (interrupted)", s.unfinished)
 	}
 	fmt.Fprintln(w)
+}
+
+// printReport writes the run's report: this run's cells and totals, then
+// the whole dataset's totals from its manifests, its overview and the
+// files in out. "this run" and "splats" count the cells baked; the overview
+// has its own line, for the whole dataset's whether this run built it or
+// kept it. The leaves, each tileset's level lines and total, and the
+// largest glbs are of what this run wrote: the cells' tiles and, when it
+// built the overview, levels 4 to 7. A single dataset's level lines are
+// "L<n>" and "all"; a split dataset's name the tileset first.
+func printReport(w io.Writer, s *runStats, out string, ms []worldtiles.Manifest, ov overviewResult, generator string, wall time.Duration) {
+	printCells(w, s, generator)
 	r := s.report
 	fmt.Fprintf(w, "this run    %d buildings in %d tiles, %d bytes%s\n", r.Buildings, s.tiles, s.bytes, perBuilding(s.bytes, r.Buildings))
 	fmt.Fprintf(w, "splats      %d written\n", r.Splats)

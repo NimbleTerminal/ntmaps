@@ -704,6 +704,50 @@ func TestAttributionMismatch(t *testing.T) {
 	}
 }
 
+func TestPartialAttributionRebake(t *testing.T) {
+	for _, layout := range []string{"single", "split"} {
+		t.Run(layout, func(t *testing.T) {
+			extract, out := extractDir(t), t.TempDir()
+			writeFile(t, inRelease(extract, "c_-74_40.ndjson.gz"), gzipped(t, []byte(southRow)))
+			args := bakeArgs(extract, out, "-layout", layout, "-bounds", "-73.56,40.70,-73.52,41.07")
+			mustBake(t, args...)
+			before := files(t, out, "")
+
+			// Only the northern cell needs the file we truncate.
+			path := inRelease(extract, "c_-74_41.ndjson.gz")
+			full := gzipped(t, fixtureRows(t))
+			writeFile(t, path, full[:len(full)/2])
+			args = append(args, "-force", "-attribution", "New credit")
+			code, stdout, stderr := cli(context.Background(), args...)
+			if code != 1 {
+				t.Fatalf("exit %d, want 1\n%s%s", code, stdout, stderr)
+			}
+			wantContains(t, "report", stdout, "1 baked", "1 failed")
+			wantContains(t, "stderr", stderr, "c_-74_41.ndjson.gz", "-attribution", "-force")
+			if exists(worldtiles.OverviewPath(out)) || strings.Contains(stdout, "upload ") {
+				t.Error("mixed credits produced a new overview or an upload report")
+			}
+			after := files(t, out, "")
+			for name, data := range before {
+				if strings.HasSuffix(name, "tileset.json") && !bytes.Equal(data, after[name]) {
+					t.Errorf("%s changed during a partial rebake", name)
+				}
+			}
+
+			writeFile(t, path, full)
+			mustBake(t, args...)
+			for _, m := range manifests(t, out) {
+				if m.Attribution != "New credit" {
+					t.Errorf("cell %v kept %q after retry", m.Cell, m.Attribution)
+				}
+			}
+			if !exists(worldtiles.OverviewPath(out)) {
+				t.Error("retry did not rebuild the overview")
+			}
+		})
+	}
+}
+
 func TestTilesetOnly(t *testing.T) {
 	extract, out := extractDir(t), t.TempDir()
 	mustBake(t, bakeArgs(extract, out)...)

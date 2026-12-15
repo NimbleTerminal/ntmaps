@@ -84,7 +84,9 @@
 // written before there was a choice is a split dataset's. A run with
 // another -attribution, which is in every glb, is refused unless it rebakes
 // with -force every cell baked with the old one; a rebake for changed
-// sidecars does not count. A glb names the bake version and not the release
+// sidecars does not count. If a cell retains the old credit, the run stops
+// before rebuilding the overview or tileset indexes. Retry with the same
+// -force and -attribution flags. A glb names the bake version and not the release
 // ("ntmaps-buildings b4"), so a tile a new release leaves unchanged is the
 // same bytes; the tileset.json files and the manifests name both.
 //
@@ -428,6 +430,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	var ov overviewResult
 	all, err := worldtiles.ReadManifests(*out)
 	if err == nil {
+		// A failed or interrupted rebake can leave old credits on disk.
+		// Only completed manifests count now, regardless of -force.
+		err = checkManifests(all, *out, *release, *bakeVersion, *attribution, nil)
+	}
+	if err == nil {
 		// Baking a cell removed the overview's record, so no record means
 		// the overview is not the cells' as they are now.
 		if ov = keptOverview(*out, layout); !ov.kept {
@@ -436,12 +443,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		err = worldtiles.WriteTileset(*out, layout, all, ov.tiles, meta)
 	}
-	if err != nil {
-		fmt.Fprintln(stderr, "ntmaps-buildings:", err)
-		code = 1
-	}
 	if err := os.RemoveAll(tmp); err != nil {
 		fmt.Fprintln(stderr, "ntmaps-buildings:", err)
+	}
+	if err != nil {
+		printCells(stdout, stats, gen)
+		return fail(1, err)
 	}
 	printReport(stdout, stats, *out, all, ov, gen, time.Since(start))
 	if ov.err != nil {
