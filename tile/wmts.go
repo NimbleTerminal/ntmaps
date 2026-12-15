@@ -14,6 +14,7 @@ import (
 	"math/bits"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -206,6 +207,30 @@ func (w WMTS) inRange(id ID) bool {
 	return true
 }
 
+// dimensions are the name and value of each dimension, sorted by name. Two
+// names that differ only in case are one dimension, as a server reads them:
+// the one that sorts later is kept, so the same WMTS always asks for the
+// same tile.
+func (w WMTS) dimensions() [][2]string {
+	keys := make([]string, 0, len(w.Dimensions))
+	for k := range w.Dimensions {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([][2]string, 0, len(keys))
+	at := make(map[string]int, len(keys))
+	for _, k := range keys {
+		lower := strings.ToLower(k)
+		if i, ok := at[lower]; ok {
+			out[i] = [2]string{k, w.Dimensions[k]}
+			continue
+		}
+		at[lower] = len(out)
+		out = append(out, [2]string{k, w.Dimensions[k]})
+	}
+	return out
+}
+
 // TileURL expands the RESTful template or builds a KVP GetTile URL for (z, x, y).
 func (w WMTS) TileURL(z, x, y int) string {
 	if !w.Valid() {
@@ -229,8 +254,8 @@ func (w WMTS) TileURL(z, x, y int) string {
 
 	if w.isRESTTemplate() {
 		vars := make(map[string]string, 6+len(w.Dimensions))
-		for k, v := range w.Dimensions {
-			vars[strings.ToLower(k)] = url.PathEscape(v)
+		for _, d := range w.dimensions() {
+			vars[strings.ToLower(d[0])] = url.PathEscape(d[1])
 		}
 		vars["layer"] = url.PathEscape(w.Layer)
 		vars["style"] = url.PathEscape(style)
@@ -256,13 +281,8 @@ func (w WMTS) TileURL(z, x, y int) string {
 	q.Set("TILEMATRIX", matrix)
 	q.Set("TILEROW", row)
 	q.Set("TILECOL", col)
-	keys := make([]string, 0, len(w.Dimensions))
-	for k := range w.Dimensions {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		q.Set(k, w.Dimensions[k])
+	for _, d := range w.dimensions() {
+		q.Set(d[0], d[1])
 	}
 	u.RawQuery = q.Encode()
 	return u.String()
@@ -694,7 +714,19 @@ func (c *WMTSCapabilities) NewSource(o WMTSOptions) (WMTS, error) {
 			dims[d.Identifier] = d.Default
 		}
 	}
-	maps.Copy(dims, o.Dimensions)
+	// A caller's value replaces the layer's default for the same dimension
+	// however either is capitalized, under the layer's spelling.
+	given := slices.Sorted(maps.Keys(o.Dimensions))
+	for _, k := range given {
+		name := k
+		for have := range dims {
+			if strings.EqualFold(have, k) {
+				name = have
+				break
+			}
+		}
+		dims[name] = o.Dimensions[k]
+	}
 
 	attr := o.Attribution
 	if attr == "" {

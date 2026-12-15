@@ -512,3 +512,39 @@ func TestWMTSAndOGCTilesCacheIdentityDistinguishesEndpointsAndParameters(t *test
 		t.Fatalf("distinct OGC endpoints shared cache: hitsA=%d hitsB=%d gB=%d", hitsA.Load(), hitsB.Load(), ogcGB>>8)
 	}
 }
+
+// A dimension is one dimension however its name is capitalized: a caller's
+// "time" replaces the layer's default "Time", and every address a source
+// builds is the same one.
+func TestWMTSDimensionNamesIgnoreCase(t *testing.T) {
+	caps, err := ParseWMTSCapabilities(strings.NewReader(sampleWMTSCapabilities))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := caps.NewSource(WMTSOptions{Layer: "stamford_ortho", BaseURL: "https://geo.example/", Dimensions: map[string]string{"time": "2024-06"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(src.Dimensions) != 1 || src.Dimensions["Time"] != "2024-06" {
+		t.Fatalf("dimensions %v, want the layer's Time with the caller's value", src.Dimensions)
+	}
+	for range 200 {
+		if u := src.TileURL(14, 4845, 6155); !strings.Contains(u, "/2024-06/") || strings.Contains(u, "/2023/") {
+			t.Fatalf("address %s, want the caller's time", u)
+		}
+	}
+
+	// A source built by hand with both spellings keeps the one that sorts
+	// later, in a template and in a query.
+	both := map[string]string{"Time": "2020", "time": "2024"}
+	rest := WMTS{URL: "https://geo.example/{Time}/{TileMatrix}/{TileRow}/{TileCol}.png", Layer: "l", Dimensions: both}
+	kvp := WMTS{URL: "https://geo.example/wmts", Layer: "l", Dimensions: both}
+	for range 200 {
+		if u := rest.TileURL(3, 1, 2); u != "https://geo.example/2024/3/2/1.png" {
+			t.Fatalf("template address %s", u)
+		}
+		if u := kvp.TileURL(3, 1, 2); !strings.Contains(u, "time=2024") || strings.Contains(u, "2020") {
+			t.Fatalf("query address %s", u)
+		}
+	}
+}
