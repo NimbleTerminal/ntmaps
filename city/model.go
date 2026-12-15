@@ -280,12 +280,20 @@ func (p HeightPolicy) Resolve(tags map[string]string) Height {
 	return h
 }
 
+// Building is a building's outline, or one of its parts, with its tags.
 type Building struct {
 	ID        string
 	Footprint []Coordinate
 	Holes     [][]Coordinate `json:"holes,omitempty"`
 	Tags      map[string]string
-	Part      bool
+	// Part marks a building:part, a piece of a building with a height
+	// and roof of its own.
+	Part bool
+	// Outline marks the outline of a building whose parts are in the
+	// dataset too, as a type=building relation says. A scene draws the
+	// parts and not the outline; DatasetFootprints, which wants one
+	// block per building, takes the outline and not the parts.
+	Outline bool `json:",omitempty"`
 }
 
 // Road preserves source order, except oneway=-1 is reversed to travel direction.

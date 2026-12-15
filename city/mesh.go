@@ -117,7 +117,13 @@ func BuildWithOptions(d Dataset, policy HeightPolicy, options BuildOptions) (Sce
 	if err := policy.Validate(); err != nil {
 		return s, err
 	}
-	if len(d.Buildings) > options.MaxBuildings {
+	drawn := 0
+	for _, b := range d.Buildings {
+		if !b.Outline {
+			drawn++
+		}
+	}
+	if drawn > options.MaxBuildings {
 		return s, fmt.Errorf("city: too many buildings")
 	}
 	if len(d.Roads) > options.MaxRoads {
@@ -128,6 +134,11 @@ func BuildWithOptions(d Dataset, policy HeightPolicy, options BuildOptions) (Sce
 	rings := make([][]Vec3, len(d.Buildings))
 	holes := make([][][]Vec3, len(d.Buildings))
 	for i, b := range d.Buildings {
+		if b.Outline {
+			// Its parts are drawn in its place.
+			s.Stats.Superseded++
+			continue
+		}
 		ring, err := footprint(b.Footprint, s.Projection)
 		if err != nil {
 			s.Issues = append(s.Issues, Issue{b.ID, err.Error()})

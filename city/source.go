@@ -124,14 +124,16 @@ func decode(r io.Reader, override *Bounds) (Dataset, error) {
 	}
 
 	excluded := make(map[int64]bool)
+	outlines := make(map[int64]bool) // ways that are the outline of a building with parts
 	for _, e := range doc.Elements {
 		if e.Type != "relation" || (!buildingTag(e.Tags["building"]) && !buildingTag(e.Tags["building:part"])) {
 			continue
 		}
 		if e.Tags["type"] == "building" {
 			// A type=building relation groups an outline with 3D building:part ways;
-			// let member building:part ways decode directly, excluding only outline
-			// ways when parts are present.
+			// let member building:part ways decode directly, and mark the outline
+			// way when parts are present: a scene draws the parts in its place,
+			// and whoever wants one block per building has the outline.
 			hasPart := false
 			for _, m := range e.Members {
 				if m.Type == "way" && m.Role == "part" {
@@ -142,7 +144,7 @@ func decode(r io.Reader, override *Bounds) (Dataset, error) {
 			if hasPart {
 				for _, m := range e.Members {
 					if m.Type == "way" && m.Role == "outline" {
-						excluded[m.Ref] = true
+						outlines[m.Ref] = true
 					}
 				}
 			}
@@ -266,7 +268,7 @@ func decode(r io.Reader, override *Bounds) (Dataset, error) {
 			if !valid || !closed {
 				d.SkippedWays++
 			} else {
-				d.Buildings = append(d.Buildings, Building{ID: "way/" + strconv.FormatInt(e.ID, 10), Footprint: points, Tags: e.Tags, Part: part})
+				d.Buildings = append(d.Buildings, Building{ID: "way/" + strconv.FormatInt(e.ID, 10), Footprint: points, Tags: e.Tags, Part: part && !outlines[e.ID], Outline: outlines[e.ID]})
 			}
 		}
 		if road && !valid && !building {

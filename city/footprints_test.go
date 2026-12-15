@@ -153,3 +153,55 @@ func TestFootprintsBuildAndDatasetFallback(t *testing.T) {
 		t.Errorf("dataset footprints %+v", out)
 	}
 }
+
+// A building drawn the Simple 3D Buildings way, an outline way and its
+// building:part ways grouped by a type=building relation, is one footprint,
+// the outline's, and in a scene its parts.
+func TestBuildingRelationKeepsItsOutline(t *testing.T) {
+	// The outline is the outline whether or not it is also tagged as a
+	// part, as some are.
+	for _, outlineTags := range []string{`"building":"yes"`, `"building":"yes","building:part":"yes"`} {
+		testBuildingRelationOutline(t, outlineTags)
+	}
+}
+
+func testBuildingRelationOutline(t *testing.T, outlineTags string) {
+	doc := `{"bounds":{"south":48.8560,"west":2.3510,"north":48.8572,"east":2.3534},"elements":[
+ {"type":"node","id":1,"lat":48.8562,"lon":2.3514},{"type":"node","id":2,"lat":48.8562,"lon":2.3530},
+ {"type":"node","id":3,"lat":48.8570,"lon":2.3530},{"type":"node","id":4,"lat":48.8570,"lon":2.3514},
+ {"type":"node","id":5,"lat":48.8562,"lon":2.3522},{"type":"node","id":6,"lat":48.8570,"lon":2.3522},
+ {"type":"way","id":10,"nodes":[1,2,3,4,1],"tags":{` + outlineTags + `,"height":"30"}},
+ {"type":"way","id":11,"nodes":[1,5,6,4,1],"tags":{"building:part":"yes","height":"30"}},
+ {"type":"way","id":12,"nodes":[5,2,3,6,5],"tags":{"building:part":"yes","height":"12"}},
+ {"type":"relation","id":20,"tags":{"type":"building","building":"yes"},"members":[
+  {"type":"way","ref":10,"role":"outline"},{"type":"way","ref":11,"role":"part"},{"type":"way","ref":12,"role":"part"}]}
+]}`
+	d, err := Decode(strings.NewReader(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := 0
+	for _, b := range d.Buildings {
+		if b.Part {
+			parts++
+		}
+		if b.Outline != (b.ID == "way/10") {
+			t.Errorf("%s: outline %v", b.ID, b.Outline)
+		}
+	}
+	if len(d.Buildings) != 3 || parts != 2 {
+		t.Fatalf("%d buildings of which %d parts, want the outline and its two parts", len(d.Buildings), parts)
+	}
+	fps := DatasetFootprints(d, DefaultHeightPolicy())
+	if len(fps) != 1 || !fps[0].HasHeight || fps[0].Height != 30 || len(fps[0].Outer) != 5 {
+		t.Fatalf("footprints %+v, want the outline at 30 m", fps)
+	}
+	// A scene draws the parts in place of the outline that holds them.
+	s, err := Build(d, DefaultHeightPolicy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Buildings) != 2 || s.Stats.Superseded != 1 || len(s.Issues) != 0 {
+		t.Errorf("scene: %d buildings, %d superseded, issues %v; want the two parts and the outline superseded", len(s.Buildings), s.Stats.Superseded, s.Issues)
+	}
+}

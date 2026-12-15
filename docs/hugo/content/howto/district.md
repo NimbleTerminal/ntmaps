@@ -27,7 +27,7 @@ go install nimbleterminal.dev/ntmaps/cmd/ntmaps-district@latest
 
 Nothing in the code knows a publisher's schema, so you name the attributes. A citywide file is fine: features are read one at a time and only those touching the bounds are kept.
 
-Without `-footprints`, buildings come from OpenStreetMap data: `-osm file`, or `-overpass` to fetch the bounds.
+Without `-footprints`, buildings come from OpenStreetMap data: `-osm file`, or `-overpass` to fetch the bounds. A building mapped as an outline with `building:part` pieces becomes one block, the outline's, at the outline's height.
 
 ## 3. Bake
 

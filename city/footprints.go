@@ -320,8 +320,9 @@ func ReadFootprints(r io.Reader, o FootprintOptions) ([]Footprint, FootprintRepo
 // DatasetFootprints turns a Dataset's buildings, as from OpenStreetMap,
 // into footprints. Heights come from policy; a building whose height is
 // only the policy's default counts as having none. Building parts are
-// skipped, since their outlines repeat the building's. OpenStreetMap
-// carries no ground elevation.
+// skipped, since they stand inside their building's outline, which is in
+// the dataset beside them (Building.Outline). OpenStreetMap carries no
+// ground elevation.
 func DatasetFootprints(d Dataset, policy HeightPolicy) []Footprint {
 	out := make([]Footprint, 0, len(d.Buildings))
 	for _, b := range d.Buildings {

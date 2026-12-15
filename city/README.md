@@ -98,6 +98,10 @@ courtyard walls), `type=building` part relations, and `flat` / `pyramidal` /
 `gabled` / `skillion` / `hipped` / `mansard` / `dome` / `gambrel` roof meshes
 (falling back cleanly to simpler pitched or flat roofs when courtyard holes or
 non-chordable concave footprints prevent a single crown) are supported. Building parts take precedence over containing outlines.
+The outline way of a `type=building` relation that has parts stays in the
+`Dataset`, marked `Building.Outline`: a scene draws the parts in its place,
+and `DatasetFootprints` takes the outline, one block per building, and skips
+the parts.
 When boundary-straddling buildings extend outside `Bounds`, `Scene.Ground`
 expands around them with a 14-meter apron.
 
