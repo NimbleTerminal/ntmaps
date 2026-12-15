@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"slices"
 
 	"nimbleterminal.dev/ntmaps/city"
 )
@@ -50,7 +51,7 @@ type quantizedBufferView struct {
 	ByteOffset int `json:"byteOffset"`
 	ByteLength int `json:"byteLength"`
 	ByteStride int `json:"byteStride,omitempty"`
-	Target     int `json:"target"`
+	Target     int `json:"target,omitempty"`
 }
 
 type quantizedAccessor struct {
@@ -64,20 +65,6 @@ type quantizedAccessor struct {
 	Max           *[3]int `json:"max,omitempty"`
 }
 
-type quantizedDocument struct {
-	Asset              gltfAsset             `json:"asset"`
-	ExtensionsUsed     []string              `json:"extensionsUsed"`
-	ExtensionsRequired []string              `json:"extensionsRequired"`
-	Scene              int                   `json:"scene"`
-	Scenes             []gltfScene           `json:"scenes"`
-	Nodes              []quantizedNode       `json:"nodes"`
-	Materials          []gltfMaterial        `json:"materials"`
-	Meshes             []quantizedMesh       `json:"meshes"`
-	Buffers            []gltfBuffer          `json:"buffers"`
-	BufferViews        []quantizedBufferView `json:"bufferViews"`
-	Accessors          []quantizedAccessor   `json:"accessors"`
-}
-
 // EncodeQuantizedTile writes one mesh as a glb for a 3D Tiles tile with no tile transform.
 // origin is the geodetic point the mesh's local east/north/up frame sits at.
 //
@@ -88,10 +75,25 @@ type quantizedDocument struct {
 // their direction under it; the root node's matrix, C⁻¹·E·C, where E takes
 // east, north, up to ECEF and C is the Y-up to Z-up turn a 3D Tiles runtime
 // gives glb content, puts the result in ECEF. Output is deterministic.
+//
+// The glb holds the mesh and nothing else: the root node "ecef" with that
+// matrix, and under it the node "tile". KHR_mesh_quantization is used and
+// required.
 func EncodeQuantizedTile(m city.Mesh, origin city.Geodetic, generator, copyright string) ([]byte, error) {
-	if err := checkQuantizedTile(m, origin); err != nil {
+	if err := checkQuantizedMesh(m); err != nil {
 		return nil, err
 	}
+	if !origin.Valid() {
+		return nil, fmt.Errorf("bake: quantized tile: invalid origin %+v", origin)
+	}
+	return encodeTileParts(&m, nil, origin, generator, copyright)
+}
+
+// addQuantizedMesh adds m, which checkQuantizedMesh has passed, to doc as
+// the node "tile", a child of the root node, with one material, and appends
+// its interleaved vertices and its indices to bin, which it leaves a
+// multiple of 4 bytes long.
+func addQuantizedMesh(doc *tileDocument, bin []byte, m city.Mesh) []byte {
 	n := len(m.Vertices)
 
 	// glTF axes: x = east, y = up, z = -north.
@@ -107,11 +109,13 @@ func EncodeQuantizedTile(m city.Mesh, origin city.Geodetic, generator, copyright
 	}
 	scale, translation := quantizationGrid(lo, hi)
 
-	bin := make([]byte, n*quantizedStride, n*quantizedStride+4*len(m.Indices)+3)
+	bin = slices.Grow(pad4(bin), n*quantizedStride+4*len(m.Indices)+3)
+	vertexOff := len(bin)
+	bin = append(bin, make([]byte, n*quantizedStride)...)
 	qMin := [3]int{math.MaxInt16, math.MaxInt16, math.MaxInt16}
 	qMax := [3]int{math.MinInt16, math.MinInt16, math.MinInt16}
 	for i, v := range m.Vertices {
-		at := i * quantizedStride
+		at := vertexOff + i*quantizedStride
 		for k := range 3 {
 			q := int(math.Round((gltf[i][k] - translation[k]) / scale[k]))
 			q = min(math.MaxInt16, max(math.MinInt16, q))
@@ -139,51 +143,35 @@ func EncodeQuantizedTile(m city.Mesh, origin city.Geodetic, generator, copyright
 		}
 	}
 	idxLen := len(bin) - idxOff
-	for len(bin)%4 != 0 {
-		bin = append(bin, 0)
-	}
+	bin = pad4(bin)
 
-	root := enuToECEFGLTF(origin)
-	mesh := 0
-	doc := quantizedDocument{
-		Asset: gltfAsset{
-			Version:   "2.0",
-			Generator: generator,
-			Copyright: copyright,
-		},
-		ExtensionsUsed:     quantizationExtensions,
-		ExtensionsRequired: quantizationExtensions,
-		Scene:              0,
-		Scenes:             []gltfScene{{Nodes: []int{0}}},
-		Nodes: []quantizedNode{
-			{Name: "ecef", Children: []int{1}, Matrix: &root},
-			{Name: "tile", Mesh: &mesh, Translation: &translation, Scale: &scale},
-		},
-		Materials: []gltfMaterial{architecturalMaterial},
-		Meshes: []quantizedMesh{{
-			Name: "tile",
-			Primitives: []quantizedPrimitive{{
-				Attributes: quantizedAttributes{Position: 0, Normal: 1, Color: 2},
-				Indices:    3,
-				Material:   0,
-			}},
+	node, mesh, material := len(doc.Nodes), len(doc.Meshes), len(doc.Materials)
+	view, accessor := len(doc.BufferViews), len(doc.Accessors)
+	doc.Nodes[0].Children = append(doc.Nodes[0].Children, node)
+	doc.Nodes = append(doc.Nodes, quantizedNode{Name: "tile", Mesh: &mesh, Translation: &translation, Scale: &scale})
+	doc.Materials = append(doc.Materials, architecturalMaterial)
+	doc.Meshes = append(doc.Meshes, quantizedMesh{
+		Name: "tile",
+		Primitives: []quantizedPrimitive{{
+			Attributes: quantizedAttributes{Position: accessor, Normal: accessor + 1, Color: accessor + 2},
+			Indices:    accessor + 3,
+			Material:   material,
 		}},
-		Buffers: []gltfBuffer{{ByteLength: len(bin)}},
-		BufferViews: []quantizedBufferView{
-			{Buffer: 0, ByteOffset: 0, ByteLength: idxOff, ByteStride: quantizedStride, Target: 34962},
-			{Buffer: 0, ByteOffset: idxOff, ByteLength: idxLen, Target: 34963},
-		},
-		Accessors: []quantizedAccessor{
-			{BufferView: 0, ByteOffset: 0, ComponentType: 5122, Count: n, Type: "VEC3", Min: &qMin, Max: &qMax},
-			{BufferView: 0, ByteOffset: quantizedNormalOffset, ComponentType: 5120, Normalized: true, Count: n, Type: "VEC3"},
-			{BufferView: 0, ByteOffset: quantizedColorOffset, ComponentType: 5121, Normalized: true, Count: n, Type: "VEC4"},
-			{BufferView: 1, ByteOffset: 0, ComponentType: idxType, Count: len(m.Indices), Type: "SCALAR"},
-		},
-	}
-	return encodeGLBContainer(doc, bin)
+	})
+	doc.BufferViews = append(doc.BufferViews,
+		quantizedBufferView{Buffer: 0, ByteOffset: vertexOff, ByteLength: idxOff - vertexOff, ByteStride: quantizedStride, Target: 34962},
+		quantizedBufferView{Buffer: 0, ByteOffset: idxOff, ByteLength: idxLen, Target: 34963},
+	)
+	doc.Accessors = append(doc.Accessors,
+		quantizedAccessor{BufferView: view, ByteOffset: 0, ComponentType: 5122, Count: n, Type: "VEC3", Min: &qMin, Max: &qMax},
+		quantizedAccessor{BufferView: view, ByteOffset: quantizedNormalOffset, ComponentType: 5120, Normalized: true, Count: n, Type: "VEC3"},
+		quantizedAccessor{BufferView: view, ByteOffset: quantizedColorOffset, ComponentType: 5121, Normalized: true, Count: n, Type: "VEC4"},
+		quantizedAccessor{BufferView: view + 1, ByteOffset: 0, ComponentType: idxType, Count: len(m.Indices), Type: "SCALAR"},
+	)
+	return bin
 }
 
-func checkQuantizedTile(m city.Mesh, origin city.Geodetic) error {
+func checkQuantizedMesh(m city.Mesh) error {
 	if len(m.Vertices) == 0 || len(m.Indices) == 0 {
 		return fmt.Errorf("bake: quantized tile: empty mesh")
 	}
@@ -199,9 +187,6 @@ func checkQuantizedTile(m city.Mesh, origin city.Geodetic) error {
 		if !finite64(v.Position.X) || !finite64(v.Position.Y) || !finite64(v.Position.Z) {
 			return fmt.Errorf("bake: quantized tile: vertex %d has a non-finite position", i)
 		}
-	}
-	if !origin.Valid() {
-		return fmt.Errorf("bake: quantized tile: invalid origin %+v", origin)
 	}
 	return nil
 }
