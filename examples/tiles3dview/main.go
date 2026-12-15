@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -24,6 +25,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"nimbleterminal.dev/nt3d"
+	nt3dgeo "nimbleterminal.dev/nt3d/geo"
 	nt3dmath "nimbleterminal.dev/nt3d/math"
 	nt3dtiles3d "nimbleterminal.dev/nt3d/tiles3d"
 	nt3dtiles3dscene "nimbleterminal.dev/nt3d/tiles3d/scene"
@@ -31,6 +33,7 @@ import (
 	"nimbleterminal.dev/ntmaps/examples/internal/cityview"
 	"nimbleterminal.dev/ntmaps/examples/internal/demorun"
 	"nimbleterminal.dev/ntmaps/examples/internal/tiles3d"
+	"nimbleterminal.dev/ntmaps/geoid"
 	"nimbleterminal.dev/ntmaps/tile"
 	picture "nimbleterminal.dev/ntpicture"
 )
@@ -89,10 +92,19 @@ type model struct {
 	frameHeight atomic.Int64
 }
 
-func newModel(ctx context.Context, cancel context.CancelFunc, scene *nt3d.Scene, tiles *nt3dtiles3dscene.Tileset, label string, mode nt3d.RenderMode, medium picture.KittyMedium) *model {
-	cam := defaultCameraFor(tiles)
-	box, hasBox := tiles.Bounds()
-	plan := tiles3d.PlanGround(tiles.Frame(), box, hasBox)
+// newModel shows tiles in the viewer. With focusExtent zero the ground and
+// the first camera fit the tileset's root; with focusExtent positive
+// (-focus) the ground is a square of that half-width around the frame's
+// origin, and the camera looks at the origin from 1.5 km.
+func newModel(ctx context.Context, cancel context.CancelFunc, scene *nt3d.Scene, tiles *nt3dtiles3dscene.Tileset, label string, mode nt3d.RenderMode, medium picture.KittyMedium, focusExtent float64) *model {
+	var cam nt3d.Camera
+	var plan tiles3d.GroundPlan
+	if focusExtent > 0 {
+		cam, plan = focusCamera(), tiles3d.PlanGroundAt(tiles.Frame(), focusExtent)
+	} else {
+		box, hasBox := tiles.Bounds()
+		cam, plan = defaultCameraFor(tiles), tiles3d.PlanGround(tiles.Frame(), box, hasBox)
+	}
 	tileDir := ""
 	if runtime.GOOS != "js" {
 		tileDir = tile.DefaultDir()
@@ -250,15 +262,51 @@ func (m *model) toggleTerrain() tea.Cmd {
 	}
 }
 
+// The viewer's default camera angles, in degrees, and the steepest elevation
+// it looks at: straight up or down would leave the azimuth without a meaning.
+const (
+	defaultAzimuth   = -58
+	defaultElevation = 36
+	maxElevation     = 88
+)
+
+// viewCamera is the viewer's camera, looking from above the south-east at
+// the frame's origin from 400 m.
+func viewCamera() nt3d.Camera {
+	c := nt3d.DefaultCamera()
+	c.Projection = nt3d.Perspective
+	c.FOV = 45
+	c.Elevation, c.Azimuth = defaultElevation, defaultAzimuth
+	c.Distance = 400
+	return c
+}
+
+// flagCamera is c with the camera flags applied: -distance when positive
+// (zero keeps the camera's own, which fits the tileset), and -azimuth and
+// -elevation always, the elevation clamped to maxElevation either way. The
+// result is the viewer's initial camera, the one its reset key returns to.
+func flagCamera(c nt3d.Camera, distance, azimuth, elevation float64) nt3d.Camera {
+	if distance > 0 {
+		c.Distance = distance
+	}
+	c.Azimuth = azimuth
+	c.Elevation = max(-maxElevation, min(maxElevation, elevation))
+	return c
+}
+
+// focusCamera looks at the frame's origin, the place -focus names, from
+// 1.5 km.
+func focusCamera() nt3d.Camera {
+	c := viewCamera()
+	c.Distance = 1500
+	return c
+}
+
 // defaultCameraFor looks at the tileset's root from above its south-east,
 // far enough to hold it: the camera's own place is kept in float64, in
 // Camera.Origin, at the foot of the root's bounds.
 func defaultCameraFor(tiles *nt3dtiles3dscene.Tileset) nt3d.Camera {
-	c := nt3d.DefaultCamera()
-	c.Projection = nt3d.Perspective
-	c.FOV = 45
-	c.Elevation, c.Azimuth = 36, -58
-	c.Distance = 400
+	c := viewCamera()
 	if box, ok := tiles.Bounds(); ok {
 		foot := box.Center.Z
 		for _, corner := range box.Corners() {
@@ -383,10 +431,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			c.Azimuth += 5
 			return m, m.widget.SetCamera(c)
 		case "up", "k":
-			c.Elevation = min(88, c.Elevation+5)
+			c.Elevation = min(maxElevation, c.Elevation+5)
 			return m, m.widget.SetCamera(c)
 		case "down", "j":
-			c.Elevation = max(-88, c.Elevation-5)
+			c.Elevation = max(-maxElevation, c.Elevation-5)
 			return m, m.widget.SetCamera(c)
 		case "+", "=":
 			c.Distance = max(2, c.Distance*0.85)
@@ -500,6 +548,76 @@ func (m *model) Close() error {
 	return m.widget.Close()
 }
 
+// maxRootSpan is the most degrees of longitude or latitude a tileset's root
+// region may span for the viewer to open the tileset around its middle.
+// The middle of a world-wide tileset's root is the Earth's centre: such a
+// tileset is opened over a place with -focus.
+const maxRootSpan = 10.0
+
+// parseFocus reads -focus: "lat,lon" in decimal degrees, latitude within
+// ±90 and longitude within ±180.
+func parseFocus(s string) (lat, lon float64, err error) {
+	if parts := strings.Split(s, ","); len(parts) == 2 {
+		var latErr, lonErr error
+		lat, latErr = strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
+		lon, lonErr = strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
+		// NaN and ±Inf fail the range checks.
+		if latErr == nil && lonErr == nil && math.Abs(lat) <= 90 && math.Abs(lon) <= 180 {
+			return lat, lon, nil
+		}
+	}
+	return 0, 0, fmt.Errorf("-focus wants lat,lon in decimal degrees, latitude within ±90 and longitude within ±180, not %q", s)
+}
+
+// checkGroundExtent checks -ground-extent: a half-width in meters the
+// ground planner supports, more than 0 and at most
+// tiles3d.MaxGroundExtent.
+func checkGroundExtent(meters float64) error {
+	// NaN fails both comparisons.
+	if !(meters > 0 && meters <= tiles3d.MaxGroundExtent) {
+		return fmt.Errorf("-ground-extent must be more than 0 and at most %g meters, not %g", tiles3d.MaxGroundExtent, meters)
+	}
+	return nil
+}
+
+// focusFrame is the frame -focus opens a tileset in: east-north-up at the
+// place, on the geoid, where ground 0 m above sea level is.
+func focusFrame(lat, lon float64) nt3dgeo.ENU {
+	return nt3dgeo.ENU{Origin: nt3dgeo.Geodetic{Lat: lat, Lon: lon, Height: geoid.Height(lat, lon)}}
+}
+
+// rootSpan is how many degrees the tileset's root region spans, the more
+// of its longitudes and its latitudes; 0 for a root bounded by a box or a
+// sphere.
+func rootSpan(ts *nt3dtiles3d.Tileset) float64 {
+	if ts.Root == nil || ts.Root.Bounds.Kind != nt3dtiles3d.VolumeRegion {
+		return 0
+	}
+	r := ts.Root.Bounds.Region
+	lons := r.East - r.West
+	if lons < 0 {
+		lons += 360 // across the antimeridian
+	}
+	return max(lons, r.North-r.South)
+}
+
+// checkRootSpan reads the tileset at uri and refuses one whose root region
+// spans more than maxRootSpan degrees, with a hint to give -focus.
+func checkRootSpan(ctx context.Context, fetch nt3dtiles3d.Fetcher, uri string) error {
+	data, err := fetch.Fetch(ctx, uri)
+	if err != nil {
+		return err
+	}
+	parsed, err := nt3dtiles3d.ParseTileset(data, nil)
+	if err != nil {
+		return err
+	}
+	if span := rootSpan(parsed); span > maxRootSpan {
+		return fmt.Errorf("the tileset's root spans %.0f°, too much of the Earth to open around its middle: give -focus lat,lon to open it over a place", span)
+	}
+	return nil
+}
+
 func exportSample(dir string) error {
 	sample := tiles3d.SampleFS()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -542,6 +660,10 @@ func run() error {
 	mediumFlag := flag.String("medium", defaultMedium, "Kitty transport: direct or shm")
 	snapshotFlag := flag.String("snapshot", "", "render a 1280x720 PNG after loading selected tiles and exit")
 	distanceFlag := flag.Float64("distance", 0, "optional initial camera distance in meters (0 fits the root tile)")
+	azimuthFlag := flag.Float64("azimuth", defaultAzimuth, "initial camera azimuth in degrees")
+	elevationFlag := flag.Float64("elevation", defaultElevation, fmt.Sprintf("initial camera elevation in degrees (clamped to ±%d)", maxElevation))
+	focusFlag := flag.String("focus", "", "lat,lon in decimal degrees: open the tileset over this place, for a tileset whose root covers the world")
+	groundExtentFlag := flag.Float64("ground-extent", 2000, fmt.Sprintf("half-width in meters of the ground square around -focus (at most %g)", tiles3d.MaxGroundExtent))
 	exportFlag := flag.String("export-sample", "", "write the bundled Stamford 3D Tiles 1.1 sample tree to this directory and exit")
 	flag.Parse()
 
@@ -557,6 +679,17 @@ func run() error {
 	}
 	if *terrainGridFlag < 1 || *terrainGridFlag > 256 {
 		return fmt.Errorf("terrain-grid must be between 1 and 256")
+	}
+	if err := checkGroundExtent(*groundExtentFlag); err != nil {
+		return err
+	}
+	focus := *focusFlag != ""
+	var focusLat, focusLon float64
+	if focus {
+		var err error
+		if focusLat, focusLon, err = parseFocus(*focusFlag); err != nil {
+			return err
+		}
 	}
 
 	var mode nt3d.RenderMode
@@ -620,13 +753,22 @@ func run() error {
 		opts.AtCenter = true
 		label = filepath.Base(strings.TrimRight(*tilesetFlag, "/"))
 	}
+	// -focus draws the tileset in a frame at the place instead, with the
+	// ground and the camera around it.
+	focusExtent := 0.0
+	if focus {
+		opts.Frame, opts.AtCenter = focusFrame(focusLat, focusLon), false
+		focusExtent = *groundExtentFlag
+	} else if err := checkRootSpan(ctx, fetcher, rootURI); err != nil {
+		return err
+	}
 
 	scene := nt3d.NewScene()
 	tiles, err := nt3dtiles3dscene.Open(ctx, scene, fetcher, rootURI, opts)
 	if err != nil {
 		return err
 	}
-	m := newModel(ctx, cancel, scene, tiles, label, mode, medium)
+	m := newModel(ctx, cancel, scene, tiles, label, mode, medium, focusExtent)
 	defer m.Close()
 
 	m.geoURL = *geoURLFlag
@@ -659,12 +801,8 @@ func run() error {
 	}
 	m.applyGroundScene()
 
-	if *distanceFlag > 0 {
-		c := m.widget.Camera()
-		c.Distance = *distanceFlag
-		m.initialCam = c
-		m.widget.SetCamera(c)
-	}
+	m.initialCam = flagCamera(m.widget.Camera(), *distanceFlag, *azimuthFlag, *elevationFlag)
+	m.widget.SetCamera(m.initialCam)
 
 	if *snapshotFlag != "" {
 		if err := tiles.Settle(ctx, m.widget.Camera(), 1280, 720); err != nil {

@@ -3,19 +3,24 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"image"
 	"image/color"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	tea "charm.land/bubbletea/v2"
 	"nimbleterminal.dev/nt3d"
+	nt3dmath "nimbleterminal.dev/nt3d/math"
 	nt3dtiles3d "nimbleterminal.dev/nt3d/tiles3d"
 	nt3dtiles3dscene "nimbleterminal.dev/nt3d/tiles3d/scene"
 	"nimbleterminal.dev/ntmaps/examples/internal/cityview"
 	"nimbleterminal.dev/ntmaps/examples/internal/tiles3d"
+	"nimbleterminal.dev/ntmaps/geoid"
 	"nimbleterminal.dev/ntmaps/tile"
 	picture "nimbleterminal.dev/ntpicture"
 )
@@ -37,7 +42,7 @@ func TestTiles3DViewBundledSnapshotAndExport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := newModel(ctx, cancel, scene, tiles, "stamford", nt3d.Software, picture.KittyMediumDirect)
+	m := newModel(ctx, cancel, scene, tiles, "stamford", nt3d.Software, picture.KittyMediumDirect, 0)
 	defer m.Close()
 
 	if err := tiles.Settle(ctx, m.widget.Camera(), 640, 360); err != nil {
@@ -99,6 +104,113 @@ func TestTiles3DViewBundledSnapshotAndExport(t *testing.T) {
 	}
 }
 
+// -focus is lat,lon in decimal degrees on the Earth; anything else is
+// refused with an error naming the flag.
+func TestParseFocus(t *testing.T) {
+	for _, tc := range []struct {
+		in       string
+		lat, lon float64
+	}{
+		{"41.0534,-73.5387", 41.0534, -73.5387},
+		{" 52.0116 , 4.3571 ", 52.0116, 4.3571},
+		{"-90,180", -90, 180},
+	} {
+		lat, lon, err := parseFocus(tc.in)
+		if err != nil || lat != tc.lat || lon != tc.lon {
+			t.Fatalf("parseFocus(%q) = %g, %g, %v; want %g, %g", tc.in, lat, lon, err, tc.lat, tc.lon)
+		}
+	}
+	for _, bad := range []string{"", "41.05", "41.05,", ",-73.5", "41.05,-73.5,0", "41.05 -73.5", "north,west", "90.5,0", "-91,0", "0,180.5", "0,-181", "NaN,0", "0,Inf"} {
+		if _, _, err := parseFocus(bad); err == nil || !strings.Contains(err.Error(), "-focus") {
+			t.Fatalf("parseFocus(%q) = %v, want an error naming -focus", bad, err)
+		}
+	}
+}
+
+// -ground-extent is a half-width the ground planner supports: more than 0
+// and at most 2500 m. Anything else is refused with an error naming the
+// flag.
+func TestCheckGroundExtent(t *testing.T) {
+	for _, ok := range []float64{0.5, 2000, 2500} {
+		if err := checkGroundExtent(ok); err != nil {
+			t.Fatalf("checkGroundExtent(%g) = %v", ok, err)
+		}
+	}
+	for _, bad := range []float64{0, -5, 2500.5, 1e7, math.Inf(1), math.NaN()} {
+		if err := checkGroundExtent(bad); err == nil || !strings.Contains(err.Error(), "-ground-extent") {
+			t.Fatalf("checkGroundExtent(%g) = %v, want an error naming -ground-extent", bad, err)
+		}
+	}
+}
+
+// A tileset whose root region spans more than 10 degrees, such as a
+// world-wide one whose middle is the Earth's centre, is not opened around
+// its middle: the viewer asks for -focus instead.
+func TestWideRootNeedsFocus(t *testing.T) {
+	region := func(west, south, east, north float64) nt3dtiles3d.Fetcher {
+		r := math.Pi / 180
+		doc := fmt.Sprintf(`{"asset":{"version":"1.1"},"geometricError":1000,"root":{"boundingVolume":{"region":[%g,%g,%g,%g,-500,9000]},"geometricError":100,"refine":"ADD"}}`,
+			west*r, south*r, east*r, north*r)
+		return nt3dtiles3d.FS(fstest.MapFS{"tileset.json": {Data: []byte(doc)}})
+	}
+	for _, tc := range []struct {
+		name  string
+		fetch nt3dtiles3d.Fetcher
+		wide  bool
+	}{
+		{"the whole world", region(-180, -90, 180, 90), true},
+		{"9 degrees square", region(0, 40, 9, 49), false},
+		{"11 degrees across the antimeridian", region(175, -10, -174, -5), true},
+		{"12 degrees of latitude", region(4, 40, 6, 52), true},
+		{"the bundled sample", nt3dtiles3d.FS(tiles3d.SampleFS()), false},
+	} {
+		err := checkRootSpan(context.Background(), tc.fetch, "tileset.json")
+		if tc.wide && (err == nil || !strings.Contains(err.Error(), "-focus")) {
+			t.Fatalf("%s: %v, want a hint naming -focus", tc.name, err)
+		}
+		if !tc.wide && err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+	}
+}
+
+// -focus opens a tileset in a frame on the geoid at the place: the ground
+// is a square of -ground-extent around it, at true heights, and the camera
+// looks at it from 1.5 km. Without -focus both fit the tileset's root.
+func TestFocusFramesGroundAndCamera(t *testing.T) {
+	const lat, lon = 41.0534, -73.5387
+	frame := focusFrame(lat, lon)
+	if want := geoid.Height(lat, lon); frame.Origin.Lat != lat || frame.Origin.Lon != lon || frame.Origin.Height != want {
+		t.Fatalf("the focus frame's origin is %+v, want %g, %g on the geoid at %.2f m", frame.Origin, lat, lon, want)
+	}
+	open := func(o nt3dtiles3dscene.Options, focusExtent float64) *model {
+		t.Helper()
+		ctx, cancel := context.WithCancel(context.Background())
+		scene := nt3d.NewScene()
+		ts, err := nt3dtiles3dscene.Open(ctx, scene, nt3dtiles3d.FS(tiles3d.SampleFS()), "tileset.json", o)
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		m := newModel(ctx, cancel, scene, ts, "test", nt3d.Software, picture.KittyMediumDirect, focusExtent)
+		t.Cleanup(func() { _ = m.Close() })
+		return m
+	}
+
+	m := open(nt3dtiles3dscene.Options{Frame: frame}, 1200)
+	if want := tiles3d.PlanGroundAt(frame, 1200); m.groundPlan != want {
+		t.Fatalf("the ground plan is %+v, want %+v", m.groundPlan, want)
+	}
+	if cam := m.widget.Camera(); cam.Distance != 1500 || cam.Origin != [3]float64{} || cam.Target != (nt3dmath.Vec3{}) || m.initialCam.Distance != 1500 {
+		t.Fatalf("the camera looks at %v + %v from %g m (reset %g m), want the frame's origin from 1500 m", cam.Origin, cam.Target, cam.Distance, m.initialCam.Distance)
+	}
+
+	fitted := open(nt3dtiles3dscene.Options{Frame: tiles3d.SampleFrame()}, 0)
+	if fitted.groundPlan.Ellipsoidal || fitted.groundPlan.Extent == 1200 || fitted.widget.Camera().Distance == 1500 {
+		t.Fatalf("without -focus the ground %+v and camera %+v do not fit the root", fitted.groundPlan, fitted.widget.Camera())
+	}
+}
+
 type syntheticTiles3DOrtho struct{}
 
 func (syntheticTiles3DOrtho) Info() tile.Info {
@@ -140,7 +252,7 @@ func TestTiles3DViewGroundDrapeTerrainAndSourceValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := newModel(ctx, cancel, scene, ts, "Stamford", nt3d.Software, picture.KittyMediumDirect)
+	m := newModel(ctx, cancel, scene, ts, "Stamford", nt3d.Software, picture.KittyMediumDirect, 0)
 	defer m.Close()
 	m.Update(tea.WindowSizeMsg{Width: 150, Height: 36})
 	if err := ts.Settle(ctx, m.widget.Camera(), 320, 200); err != nil {
@@ -209,5 +321,38 @@ func TestTiles3DViewGroundDrapeTerrainAndSourceValidation(t *testing.T) {
 	m.Update(tea.KeyPressMsg{Code: 'T', Text: "T"})
 	if m.useTerrain || strings.Contains(m.View().Content, "+ terrain") {
 		t.Fatal("second 'T' did not return to flat ground")
+	}
+}
+
+// The camera flags change the viewer's initial camera: -distance when given,
+// -azimuth and -elevation always, the elevation held to ±88 degrees, and
+// everything else, such as where the camera looks, as it was.
+func TestFlagCamera(t *testing.T) {
+	base := viewCamera()
+	base.Origin = [3]float64{10, 20, 30}
+	base.Distance = 1234
+	tests := []struct {
+		name                           string
+		distance, azimuth, elevation   float64
+		wantDistance, wantAz, wantElev float64
+	}{
+		{"defaults keep the camera", 0, defaultAzimuth, defaultElevation, 1234, -58, 36},
+		{"distance", 800, defaultAzimuth, defaultElevation, 800, -58, 36},
+		{"angles", 0, 30, 10, 1234, 30, 10},
+		{"all three", 500, 120, -20, 500, 120, -20},
+		{"elevation clamped above", 0, 0, 120, 1234, 0, 88},
+		{"elevation clamped below", 0, 0, -120, 1234, 0, -88},
+		{"negative distance is ignored", -5, 0, 0, 1234, 0, 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := flagCamera(base, tc.distance, tc.azimuth, tc.elevation)
+			if got.Distance != tc.wantDistance || got.Azimuth != tc.wantAz || got.Elevation != tc.wantElev {
+				t.Errorf("distance %g, azimuth %g, elevation %g; want %g, %g, %g", got.Distance, got.Azimuth, got.Elevation, tc.wantDistance, tc.wantAz, tc.wantElev)
+			}
+			if got.Origin != base.Origin || got.FOV != base.FOV || got.Projection != base.Projection {
+				t.Errorf("origin, field of view or projection changed: %+v, was %+v", got, base)
+			}
+		})
 	}
 }
