@@ -256,12 +256,12 @@ func TestSingleLayout(t *testing.T) {
 	}
 
 	wantContains(t, "report", stdout, "\ngenerator   "+generator+"\n", "1 baked", "64 buildings in 8 tiles",
-		"\noverview    4 tiles, ",
+		"\noverview    8 tiles, ",
 		"\nleaves      0 at level 12, 0 at level 13, 0 at level 14, 1 at level 15\n",
 		"\nL4          1 tile, ", "\nL12         1 tile, ", fmt.Sprintf("\nL13         1 tile, %d bytes, %d splats\n", m.Tiles[5].Bytes, m.Tiles[5].Splats),
-		fmt.Sprintf("\nL15         1 tile, %d bytes, 0 splats\n", m.Tiles[7].Bytes), "\nall         12 tiles, ",
+		fmt.Sprintf("\nL15         1 tile, %d bytes, 0 splats\n", m.Tiles[7].Bytes), "\nall         16 tiles, ",
 		fmt.Sprintf("\nlargest     15/%d/%d, %d bytes\n", fixtureDeep.X, fixtureDeep.Y, m.Tiles[7].Bytes),
-		"\ndataset     1 cells, 64 buildings; 12 tiles, ", singleUploadLine(t, out, 64))
+		"\ndataset     1 cells, 64 buildings; 16 tiles, ", singleUploadLine(t, out, 64))
 	if strings.Contains(stdout, "meshes") || strings.Contains(stdout, "splats L") {
 		t.Errorf("the report of a single dataset names the tilesets of a split one:\n%s", stdout)
 	}
@@ -314,8 +314,8 @@ func TestSingleLayout(t *testing.T) {
 		}
 	}
 	stdout, _ = mustBake(t, "-out", out, "-release", release, "-tileset-only")
-	wantContains(t, "report", stdout, "tileset     tileset.json and the subtrees rewritten from 1 manifests\n", "\noverview    4 tiles, ",
-		"\ndataset     1 cells, 64 buildings; 12 tiles, ", singleUploadLine(t, out, 64))
+	wantContains(t, "report", stdout, "tileset     tileset.json and the subtrees rewritten from 1 manifests\n", "\noverview    8 tiles, ",
+		"\ndataset     1 cells, 64 buildings; 16 tiles, ", singleUploadLine(t, out, 64))
 	if !reflect.DeepEqual(files(t, out, ""), before) {
 		t.Error("-tileset-only did not put the tileset back as it was")
 	}

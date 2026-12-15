@@ -1041,7 +1041,7 @@ func TestManifestRoundTrip(t *testing.T) {
 }
 
 // overviewOf lists the overview tiles above the cells: their ancestors at
-// levels 7 to 4.
+// levels 7 to 0.
 func overviewOf(cells ...Tile) []OverviewTile {
 	seen := map[Tile]bool{}
 	var out []OverviewTile
@@ -1057,7 +1057,7 @@ func overviewOf(cells ...Tile) []OverviewTile {
 }
 
 // A dataset with one baked cell and its overview has content in the splat
-// tileset's root subtree at the cell's ancestors at levels 7, 6, 5 and 4
+// tileset's root subtree at the cell's ancestors at levels 7 to 0
 // and nowhere else, and none in the mesh tileset's; in both, every tile
 // from the root down to the cell is available.
 func TestWriteTilesetOverview(t *testing.T) {
@@ -1119,7 +1119,7 @@ func TestWriteTilesetOverview(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := readSubtree(t, readFile(t, filepath.Join(dir, filepath.FromSlash(SubtreePath(Splats, Tile{})))))
-	if got := setBits(root.contentBits(t)); len(got) != 4 || string(root.ChildSubtreeAvailability) != `{"constant":0}` {
+	if got := setBits(root.contentBits(t)); len(got) != BakeLevel || string(root.ChildSubtreeAvailability) != `{"constant":0}` {
 		t.Errorf("overview alone: content bits %v, child subtrees %s", got, root.ChildSubtreeAvailability)
 	}
 	checkTrees(t, dir, nil, lone)
@@ -1129,10 +1129,10 @@ func TestWriteTilesetRejectsBadOverview(t *testing.T) {
 	c := TileAt(15, 41.0534, -73.5387)
 	cell := c.Ancestor(BakeLevel)
 	for name, bad := range map[string]OverviewTile{
-		"a cell's level":     {Level: 8, X: cell.X, Y: cell.Y},
-		"above the overview": {Level: 3, X: 1, Y: 1},
-		"outside the grid":   {Level: 7, X: 128, Y: 0},
-		"negative":           {Level: 5, X: -1, Y: 0},
+		"a cell's level":   {Level: 8, X: cell.X, Y: cell.Y},
+		"above the root":   {Level: -1},
+		"outside the grid": {Level: 7, X: 128, Y: 0},
+		"negative":         {Level: 5, X: -1, Y: 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()

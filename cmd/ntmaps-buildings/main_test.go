@@ -62,7 +62,7 @@ const fixtureTiles = worldtiles.MinMeshLevel - worldtiles.MinContentLevel + 1
 var testKinds = []worldtiles.Kind{worldtiles.Meshes, worldtiles.Splats}
 
 // fixtureOverviewTiles is how many overview tiles stand above the fixture's
-// cell: one at each of levels 4 to 7.
+// cell: one at each of levels 0 to 7.
 const fixtureOverviewTiles = worldtiles.MinContentLevel - worldtiles.MinOverviewLevel
 
 func cli(ctx context.Context, args ...string) (int, string, string) {
@@ -461,10 +461,10 @@ func TestBakeAndResume(t *testing.T) {
 	wantContains(t, "report", stdout,
 		"\nroofs       0 buildings with a sampled roof colour, 0 roof sidecar files read\n",
 		fmt.Sprintf("\nsplats      %d written\n", splats),
-		fmt.Sprintf("\nmeshes L12  1 tile, %d bytes\nmeshes all  1 tile, %d bytes\nsplats L4 ", leaf.MeshBytes, leaf.MeshBytes),
-		fmt.Sprintf("\nsplats all  8 tiles, %d bytes, %d splats\n", splatBytes+overview, splats+overviewSplats),
+		fmt.Sprintf("\nmeshes L12  1 tile, %d bytes\nmeshes all  1 tile, %d bytes\nsplats L0 ", leaf.MeshBytes, leaf.MeshBytes),
+		fmt.Sprintf("\nsplats all  12 tiles, %d bytes, %d splats\n", splatBytes+overview, splats+overviewSplats),
 		fmt.Sprintf("\nlargest     meshes %d/%d/%d, %d bytes; splats %s, %d bytes\n", leaf.Level, leaf.X, leaf.Y, leaf.MeshBytes, tileName(largestSplat.tile), largestSplat.bytes),
-		fmt.Sprintf("\ndataset     1 cells, 4 buildings; meshes: 1 tile, %d bytes; splats: 8 tiles, %d bytes\n", leaf.MeshBytes, splatBytes+overview),
+		fmt.Sprintf("\ndataset     1 cells, 4 buildings; meshes: 1 tile, %d bytes; splats: 12 tiles, %d bytes\n", leaf.MeshBytes, splatBytes+overview),
 		uploadLine(t, out, 4))
 	if strings.Contains(stdout, "meshes L8 ") || strings.Contains(stdout, "splats L12 ") {
 		t.Errorf("the report lists a level a tileset has nothing at:\n%s", stdout)
@@ -485,7 +485,7 @@ func TestBakeAndResume(t *testing.T) {
 	stdout, _ = mustBake(t, bakeArgs(extract, out)...)
 	// The dataset's totals are the same: everything there is to upload.
 	wantContains(t, "second report", stdout, "0 baked", "1 skipped", "0 buildings in 0 tiles",
-		fmt.Sprintf("\ndataset     1 cells, 4 buildings; meshes: 1 tile, %d bytes; splats: 8 tiles, %d bytes\n", leaf.MeshBytes, splatBytes+overview),
+		fmt.Sprintf("\ndataset     1 cells, 4 buildings; meshes: 1 tile, %d bytes; splats: 12 tiles, %d bytes\n", leaf.MeshBytes, splatBytes+overview),
 		uploadLine(t, out, 4),
 		"\nsplats      0 written\n", "\nlargest     none\n", "\nmeshes all  0 tiles, 0 bytes\n", "\nsplats all  0 tiles, 0 bytes, 0 splats\n",
 		"\nleaves      0 at level 12, 0 at level 13, 0 at level 14, 0 at level 15\n")
@@ -769,7 +769,7 @@ func TestTilesetOnly(t *testing.T) {
 		t.Fatalf("files after -tileset-only differ: %d before, %d after", len(before), len(after))
 	}
 	wantContains(t, "report", stdout, "the three tileset.json files and both tilesets' subtrees rewritten from 1 manifests",
-		"\ndataset     1 cells, 4 buildings; meshes: 1 tile, ", "; splats: 8 tiles, ", uploadLine(t, out, 4))
+		"\ndataset     1 cells, 4 buildings; meshes: 1 tile, ", "; splats: 12 tiles, ", uploadLine(t, out, 4))
 	lines := strings.Split(strings.TrimSpace(stdout), "\n")
 	if !strings.HasPrefix(lines[len(lines)-2], "dataset ") || !strings.HasPrefix(lines[len(lines)-1], "upload ") {
 		t.Errorf("expected report to end with dataset totals:\n%s", stdout)

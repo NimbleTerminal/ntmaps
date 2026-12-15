@@ -22,15 +22,25 @@ import (
 	"nimbleterminal.dev/ntmaps/city/bake"
 )
 
-// The overview levels, MinOverviewLevel to MinContentLevel − 1 (4 to 7),
-// keep a country in view from far away. Their tiles span several bake
+// The overview levels, MinOverviewLevel to MinContentLevel − 1 (0 to 7),
+// keep a country in view from far away, and a continent from orbit. Their tiles span several bake
 // cells, so they are not baked with a cell: BuildOverview makes them
 // afterwards from the squares each cell's own tile was merged into
 // (TileResult.Squares), which the generator keeps beside the manifests.
 
+// overviewFrameLevel is the coarsest level whose tiles are merged in a frame
+// of their own (MergeOverview). A level-4 tile is 22.5 by 11.25 degrees,
+// where the ground still lies close to its centre's tangent plane. Coarser
+// tiles reach around the globe: seen on one plane their far squares would be
+// foreshortened, and at level 0 two sides of the Earth would fall on the
+// same square. So levels 0 to 3 are merged in the frames of the level-4
+// tiles below them, each on its own, and the Gaussians are then moved into
+// the coarse tile's frame (mergeCoarse).
+const overviewFrameLevel = 4
+
 // overviewMinSigmaDivisor sets the narrowest an overview splat is drawn
-// across: its level's square side over this, 100 m at level 7 and 800 m at
-// level 4, so that a building on its own is not a speck too small to see
+// across: its level's square side over this, 100 m at level 7, 800 m at
+// level 4 and 12.8 km at level 0, so that a building on its own is not a speck too small to see
 // from the distance its tile is drawn at. Level 8 and finer keep
 // mergeMinSigma.
 //
@@ -68,22 +78,71 @@ func overviewLevel(level int) bool {
 //
 // The result depends on the squares alone, not on their order. A square
 // whose area is not a positive number is ignored. t must be at an overview
-// level, MinOverviewLevel to MinContentLevel − 1; otherwise, or with no
-// squares, both results are nil. squares is left as it was.
+// level whose tiles have a frame of their own, 4 to 7 (BuildOverview makes
+// the coarser ones from these); otherwise, or with no squares, both results
+// are nil. squares is left as it was.
 func MergeOverview(t Tile, squares []Square) (splats []bake.Splat, merged []Square) {
 	return mergeOverview(t, slices.Clone(squares))
 }
 
 // mergeOverview is MergeOverview, putting squares in order in place.
 func mergeOverview(t Tile, squares []Square) (splats []bake.Splat, merged []Square) {
-	if !overviewLevel(t.Level) || !t.Valid() {
+	if !overviewLevel(t.Level) || t.Level < overviewFrameLevel || !t.Valid() {
 		return nil, nil
 	}
+	return mergeInFrame(t, t.Level, squares)
+}
+
+// mergeCoarse merges the squares of one level-4 tile, frame, as the level
+// above overviewFrameLevel given wants them: one Gaussian per occupied
+// square of side MergeSize(level) metres, aligned to frame's centre, and
+// the square each stands for. The Gaussians are in the frame of frame's
+// ancestor at level. There the ground under them is tilted, by up to a
+// right angle and more, and a bake.Splat turns about its up axis alone, so
+// each is as wide every way as it covers on the ground (the geometric mean
+// of its two widths) and its harmonics are turned with the ground. From
+// the distance such a tile is drawn at, a ball and the disc it stands for
+// look the same from above. squares is put in order in place.
+func mergeCoarse(frame Tile, level int, squares []Square) (splats []bake.Splat, merged []Square) {
+	splats, merged = mergeInFrame(frame, level, squares)
+	from, to := centerFrame(frame), centerFrame(frame.Ancestor(level))
+	for i, s := range splats {
+		splats[i] = moveSplat(s, from, to)
+	}
+	return splats, merged
+}
+
+// centerFrame is a tile's frame: at its centre, height 0.
+func centerFrame(t Tile) city.ENU {
+	lat, lon := t.Center()
+	return city.ENU{Origin: city.Geodetic{Lat: lat, Lon: lon}}
+}
+
+// moveSplat is s, a Gaussian in from's frame, as a ball in to's frame: in
+// the same place, as wide every way as the geometric mean of s's widths
+// across the ground, and with the same colours seen from the same places.
+func moveSplat(s bake.Splat, from, to city.ENU) bake.Splat {
+	origin := to.FromECEF(from.ToECEF(city.Vec3{}))
+	p := to.FromECEF(from.ToECEF(city.Vec3{X: s.Position[0], Y: -s.Position[2], Z: s.Position[1]}))
+	s.Position = [3]float64{p.X, p.Z, -p.Y}
+	across := math.Sqrt(s.Sigma[0] * s.Sigma[2])
+	s.Sigma, s.Yaw = [3]float64{across, across, across}, 0
+	// The degree-1 harmonics of a colour are a vector, the direction it is
+	// brightest from: c3 east, c2 north, c1 up (authorSH).
+	for k := range 3 {
+		v := to.FromECEF(from.ToECEF(city.Vec3{X: s.SH[3][k], Y: s.SH[2][k], Z: s.SH[1][k]}))
+		s.SH[3][k], s.SH[2][k], s.SH[1][k] = v.X-origin.X, v.Y-origin.Y, v.Z-origin.Z
+	}
+	return s
+}
+
+// mergeInFrame merges squares on the tangent plane at frame's centre, in
+// squares of side MergeSize(level), putting them in order in place.
+func mergeInFrame(frame Tile, level int, squares []Square) (splats []bake.Splat, merged []Square) {
 	// Floating-point sums depend on the order of their terms.
 	slices.SortFunc(squares, compareSquares)
-	lat, lon := t.Center()
-	enu := city.ENU{Origin: city.Geodetic{Lat: lat, Lon: lon}}
-	size := MergeSize(t.Level)
+	enu := centerFrame(frame)
+	size := MergeSize(level)
 	grid := squareGrid{sizeM: size}
 	for _, q := range squares {
 		if !(q.Area > 0) || math.IsInf(q.Area, 0) {
@@ -98,7 +157,7 @@ func mergeOverview(t Tile, squares []Square) (splats []bake.Splat, merged []Squa
 	}
 	splats = make([]bake.Splat, 0, len(sums))
 	merged = make([]Square, 0, len(sums))
-	minSigma := overviewMinSigma(t.Level)
+	minSigma := overviewMinSigma(level)
 	for _, s := range sums {
 		splats = append(splats, s.splat(size, minSigma))
 		merged = append(merged, s.square(enu))
@@ -140,12 +199,15 @@ type OverviewOptions struct {
 // cell's squares go to the tiles above the cell, wherever their centres
 // lie, so a square on a tile's edge is in one tile. Level 7 is merged from
 // the cells' squares, and each level above from the merged squares of the
-// one below. A cell with no squares adds nothing, and a cell named twice
+// one below. Levels 0 to 3 are merged in the frames of the level-4 tiles
+// under them, whose own levels stay flat enough to merge on (mergeCoarse).
+// A cell with no squares adds nothing, and a cell named twice
 // is read once.
 //
-// The work is done one level-MinOverviewLevel tile and everything below it
-// at a time, in x, y order, so only that area's squares are held: level 7
-// first, then each level above, the tiles of a level in x, y order. Within
+// The work is done one level-4 tile and everything below it at a time, in
+// x, y order, so only that area's squares are held: level 7 first, then
+// each level up to 4, the tiles of a level in x, y order. The tiles of
+// levels 3, 2, 1 and 0 come last, in that order. Within
 // a level, o.Workers tiles are built at once, so load must be safe to call
 // from several goroutines; emit is called from one at a time, in the order
 // above, with the level's tiles once all of them are built. The tiles
@@ -175,16 +237,36 @@ func BuildOverview(ctx context.Context, cells []Tile, load func(cell Tile) ([]Sq
 		}
 		if !seen[cell] {
 			seen[cell] = true
-			top := cell.Ancestor(MinOverviewLevel)
+			top := cell.Ancestor(overviewFrameLevel)
 			byTop[top] = append(byTop[top], cell)
 		}
 	}
 
+	encode := func(t Tile, splats []bake.Splat) (TileResult, error) {
+		origin := centerFrame(t).Origin
+		res := TileResult{Tile: t, Splats: len(splats)}
+		if o.Layout == Split {
+			glb, err := bake.EncodeSplatTile(splats, origin, o.Generator, o.Copyright)
+			if res.SplatGLB, err = checkTile(Splats, t, glb, err, limit); err != nil {
+				return TileResult{}, fmt.Errorf("worldtiles: overview: %w", err)
+			}
+			return res, nil
+		}
+		glb, err := bake.EncodeTile(city.Mesh{}, splats, origin, o.Generator, o.Copyright)
+		if res.GLB, err = checkTile(Tiles, t, glb, err, limit); err != nil {
+			return TileResult{}, fmt.Errorf("worldtiles: overview: %w", err)
+		}
+		return res, nil
+	}
+
+	// coarse holds the Gaussians of levels 0 to 3, by tile, gathered from
+	// one level-4 tile after another.
+	coarse := map[Tile][]bake.Splat{}
 	for _, top := range slices.SortedFunc(maps.Keys(byTop), compareTiles) {
 		// below holds the merged squares of the level under the one being
 		// built; the cells' own are read as level 7 needs them.
 		var below map[Tile][]Square
-		for level := BakeLevel - 1; level >= MinOverviewLevel; level-- {
+		for level := BakeLevel - 1; level >= overviewFrameLevel; level-- {
 			parents := map[Tile]bool{}
 			for _, cell := range byTop[top] {
 				parents[cell.Ancestor(level)] = true
@@ -214,23 +296,10 @@ func BuildOverview(ctx context.Context, cells []Tile, load func(cell Tile) ([]Sq
 				if len(splats) == 0 {
 					return nil
 				}
-				lat, lon := t.Center()
-				origin := city.Geodetic{Lat: lat, Lon: lon}
-				res := TileResult{Tile: t, Splats: len(splats)}
-				if o.Layout == Split {
-					glb, err := bake.EncodeSplatTile(splats, origin, o.Generator, o.Copyright)
-					if res.SplatGLB, err = checkTile(Splats, t, glb, err, limit); err != nil {
-						return fmt.Errorf("worldtiles: overview: %w", err)
-					}
-				} else {
-					glb, err := bake.EncodeTile(city.Mesh{}, splats, origin, o.Generator, o.Copyright)
-					if res.GLB, err = checkTile(Tiles, t, glb, err, limit); err != nil {
-						return fmt.Errorf("worldtiles: overview: %w", err)
-					}
-				}
-				results[i] = res
+				var err error
+				results[i], err = encode(t, splats)
 				merged[i] = out
-				return nil
+				return err
 			})
 			if err != nil {
 				return err
@@ -244,6 +313,36 @@ func BuildOverview(ctx context.Context, cells []Tile, load func(cell Tile) ([]Sq
 				if err := emit(results[i]); err != nil {
 					return fmt.Errorf("worldtiles: overview: tile %s: %w", tileName(t), err)
 				}
+			}
+		}
+		squares := below[top]
+		for level := overviewFrameLevel - 1; level >= MinOverviewLevel; level-- {
+			splats, merged := mergeCoarse(top, level, squares)
+			if t := top.Ancestor(level); len(splats) > 0 {
+				coarse[t] = append(coarse[t], splats...)
+			}
+			squares = merged
+		}
+	}
+
+	for level := overviewFrameLevel - 1; level >= MinOverviewLevel; level-- {
+		var tiles []Tile
+		for t := range coarse {
+			if t.Level == level {
+				tiles = append(tiles, t)
+			}
+		}
+		slices.SortFunc(tiles, compareTiles)
+		results := make([]TileResult, len(tiles))
+		if err := forEach(ctx, len(tiles), o.Workers, func(i int) (err error) {
+			results[i], err = encode(tiles[i], coarse[tiles[i]])
+			return err
+		}); err != nil {
+			return err
+		}
+		for i, t := range tiles {
+			if err := emit(results[i]); err != nil {
+				return fmt.Errorf("worldtiles: overview: tile %s: %w", tileName(t), err)
 			}
 		}
 	}
@@ -408,7 +507,7 @@ func ReadSquares(dir string, cell Tile) ([]Square, error) {
 	return squares, nil
 }
 
-// OverviewTile is one overview tile BuildOverview made, at any of levels 4
+// OverviewTile is one overview tile BuildOverview made, at any of levels 0
 // to 7, a tile of the dataset's tileset with splats (Layout.SplatKind):
 // Bytes is the glb's size and Splats how many splats it holds.
 type OverviewTile struct {
@@ -430,7 +529,7 @@ type overviewJSON struct {
 }
 
 // checkOverview reports an overview tile that is not a real tile at an
-// overview level, 4 to 7.
+// overview level, 0 to 7.
 func checkOverview(tiles []OverviewTile) error {
 	for _, ot := range tiles {
 		if t := ot.Tile(); !overviewLevel(t.Level) || !t.Valid() {

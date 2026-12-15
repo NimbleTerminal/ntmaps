@@ -115,8 +115,8 @@ func TestSingleLayoutLeaf(t *testing.T) {
 	buildings := fixtureBuildings(t)
 	baked := bakeWorldTiles(t, worldtiles.Single, buildings, dir)
 	leaf := worldtiles.TileAt(worldtiles.MinMeshLevel, lat, lon)
-	if r := baked[leaf]; !r.Leaf || r.Splats != 0 || r.Meshed != 4 || r.GLB == nil || len(baked) != 5+4 {
-		t.Fatalf("the level-12 tile %+v of %d baked tiles; want a leaf of 4 meshes, under four tiles of splats and the overview's four", r.ManifestTile(), len(baked))
+	if r := baked[leaf]; !r.Leaf || r.Splats != 0 || r.Meshed != 4 || r.GLB == nil || len(baked) != 5+8 {
+		t.Fatalf("the level-12 tile %+v of %d baked tiles; want a leaf of 4 meshes, under four tiles of splats and the overview's eight", r.ManifestTile(), len(baked))
 	}
 	far, st := settleMixed(t, dir, lat, lon, 20_000)
 	checkDrawn(t, baked, far, st, len(buildings))

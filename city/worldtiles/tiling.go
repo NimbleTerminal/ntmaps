@@ -11,17 +11,17 @@
 // to its leaf, and Gaussian splats at the levels above. A leaf is a tile at
 // level 15, or one at levels 12 to 14 that holds at most LeafBuildings
 // buildings, where every building is a mesh. Baking works in level-8 cells
-// (1.40625 by 0.703125 degrees), each the root of its own subtree. Levels 4
+// (1.40625 by 0.703125 degrees), each the root of its own subtree. Levels 0
 // to 7 hold an overview, splats merged from the cells below them
-// (BuildOverview), so that a country stays in view from far away; levels 0
-// to 3 are empty.
+// (BuildOverview), so that a country stays in view from far away and a
+// continent from orbit.
 package worldtiles
 
 import "math"
 
 const (
 	BakeLevel          = 8  // unit of work and second subtree level
-	MinOverviewLevel   = 4  // the coarsest level with anything to draw: overview tiles are at 4 to 7
+	MinOverviewLevel   = 0  // the coarsest level with anything to draw: overview tiles are at 0 to 7
 	MinContentLevel    = 8  // the coarsest level a cell's bake writes: a bake cell's own tile
 	MinMeshLevel       = 12 // the coarsest level LevelFor chooses: below it every building is splats
 	MaxSplatLevel      = 14 // the finest level with splats: at LeafLevel every building is a mesh

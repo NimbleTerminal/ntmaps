@@ -182,8 +182,8 @@ gives it (12 to 15) down to its leaf. A tile at level L draws the buildings
 centred in it: a quantised mesh (`KHR_mesh_quantization`) of those that are
 meshes at L, and splats (`KHR_gaussian_splatting` with an SPZ payload) for
 the rest, one per occupied square at levels 8 to 11 and per building at 12
-to 14. Levels 4 to 7 are the overview, splats alone, so that a country
-stays in view from far away; levels 0 to 3 are empty. The tiles are an
+to 14. Levels 0 to 7 are the overview, splats alone, so that a country
+stays in view from far away and a continent from orbit. The tiles are an
 implicit quadtree over the whole globe, refined by replacement: every tile
 is a complete picture of its area.
 
@@ -195,7 +195,7 @@ in the two. What differs is how they are put into glbs and tilesets.
 
 ```
 <out>/tileset.json
-<out>/content/<L>/<x>/<y>.glb              levels 4 to 15
+<out>/content/<L>/<x>/<y>.glb              levels 0 to 15
 <out>/subtrees/<L>/<x>/<y>.subtree
 <out>/state/                               the generator's own: manifests, squares, the overview's record
 ```
@@ -209,7 +209,7 @@ is the layout nt3d's reader and `tiles3dview` are best served by
 A glb is one root node, `ecef`, whose matrix places the tile, over up to
 two nodes: `tile`, the mesh, and `splats`, a `POINTS` primitive that
 declares the attributes its SPZ payload fills (see CesiumJS below for the
-set). Overview and merged tiles (levels 4 to 11) are splats alone, tiles
+set). Overview and merged tiles (levels 0 to 11) are splats alone, tiles
 at 12 to 14 are a mesh, splats or both, and a leaf, like every tile at
 level 15, is a mesh alone. The glTF extensions a glb lists say what a
 reader needs for that tile:
@@ -231,7 +231,7 @@ through `3DTILES_content_gltf` (which is itself listed in `extensionsUsed`
 and, as that extension asks of a 3D Tiles 1.1 tileset, not in
 `extensionsRequired`). That declaration is of the tileset, not of a tile:
 no glb requires all three, but a client must support all three to load all
-of the content, since the tiles of splats alone, every one at levels 4 to
+of the content, since the tiles of splats alone, every one at levels 0 to
 11, require the splat extensions, and the tiles with a mesh the
 quantization.
 
@@ -252,7 +252,7 @@ for the mesh, by 0.1 m or as much more as it takes to fit.
 <out>/meshes/content/<L>/<x>/<y>.glb       levels 12 to 15
 <out>/meshes/subtrees/<L>/<x>/<y>.subtree
 <out>/splats/tileset.json                  the splat tileset
-<out>/splats/content/<L>/<x>/<y>.glb       levels 4 to 14
+<out>/splats/content/<L>/<x>/<y>.glb       levels 0 to 14
 <out>/splats/subtrees/<L>/<x>/<y>.subtree
 <out>/state/                               the generator's own
 ```
@@ -270,7 +270,7 @@ same camera distance, with no logic of its own.
   is a mesh at its level. Its glb is one quantised mesh. Levels 0 to 11
   have none.
 - **Splats** (`splats/`): a tile's glb holds the splats of the buildings
-  that are not yet meshes, and the overview at levels 4 to 7. A tile in
+  that are not yet meshes, and the overview at levels 0 to 7. A tile in
   which every building is a mesh, as every leaf is, is in the tileset with
   no content: under replacement it takes its parent's splats away and puts
   nothing in their place.
@@ -316,7 +316,7 @@ to 14 that holds at most 50 buildings (`worldtiles.LeafBuildings`), so that
 open country does not cost three more levels of nearly empty tiles: the
 rule is applied from the top down, the coarsest such tile over a building
 is its leaf, and the tiles below it do not exist. The tiles above a leaf,
-and levels 4 to 11, are what they would be without the rule. A leaf's glb
+and levels 0 to 11, are what they would be without the rule. A leaf's glb
 is a mesh alone; in the split layout that is its glb in `meshes/`, and it
 is there with no content in `splats/`. The report and the manifests count
 each building's footprints once, at its leaf.
@@ -361,7 +361,7 @@ splats, and its glbs keep the splats under a root node.
 
 ### Overview levels
 
-A tile at levels 4 to 7, splats alone (in the split layout, a tile of the
+A tile at levels 0 to 7, splats alone (in the split layout, a tile of the
 splat tileset alone), spans several bake cells, so it is not baked with a
 cell. Each cell's bake keeps the squares its level-8 tile was merged into
 (`worldtiles.Square`: centre, height above the ellipsoid, built-up area,
@@ -370,7 +370,11 @@ spread, block height and colours of one 400 m square) in
 cell with no buildings keeps none. After the cells, `worldtiles.BuildOverview`
 merges them upward: level 7 from the cells' squares into squares of 800 m,
 then level 6 (1.6 km), 5 (3.2 km) and 4 (6.4 km), each from the merged
-squares of the level below. A tile gets one splat per occupied square, by
+squares of the level below. Levels 3 (12.8 km) to 0 (102.4 km) go on from
+those, but their tiles reach around the globe, where one flat plane no
+longer follows the ground: their squares are laid out on the planes of the
+level-4 tiles below, and each splat is then moved into the coarse tile,
+a ball as wide as its square is spread, with its colours turned to match. A tile gets one splat per occupied square, by
 the rules of levels 8 to 11, except that a splat is at least an eighth of
 its square across, so that a lone building is not too small to see. An SPZ
 payload holds a one-sigma size of at most about 379, and these splats are
@@ -387,9 +391,10 @@ sigma, in practice a single footprint a kilometre long.
 The overview is built from every cell in the dataset that has a manifest,
 not only the cells of the run, and recorded in `state/overview.json`. It is
 built in full when a run baked a cell, when there is no record, and by
-`-tileset-only`; a run that baked nothing keeps it. Overview glbs that are
-no longer made are deleted. If the overview fails, the run fails with the
-cells baked and in the dataset without levels 4 to 7, and the next run
+`-tileset-only`; a run that baked nothing keeps it, unless the record is of
+v0.7.0, which made levels 4 to 7 alone: then it is built again. Overview
+glbs that are no longer made are deleted. If the overview fails, the run fails with the
+cells baked and in the dataset without levels 0 to 7, and the next run
 builds it without baking a cell.
 
 This is bake version 4, in both layouts. For the same input, a tile's mesh

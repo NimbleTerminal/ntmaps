@@ -163,7 +163,7 @@ func printCells(w io.Writer, s *runStats, generator string) {
 // has its own line, for the whole dataset's whether this run built it or
 // kept it. The leaves, each tileset's level lines and total, and the
 // largest glbs are of what this run wrote: the cells' tiles and, when it
-// built the overview, levels 4 to 7. A single dataset's level lines are
+// built the overview, levels 0 to 7. A single dataset's level lines are
 // "L<n>" and "all"; a split dataset's name the tileset first.
 func printReport(w io.Writer, s *runStats, out string, ms []worldtiles.Manifest, ov overviewResult, generator string, wall time.Duration) {
 	printCells(w, s, generator)

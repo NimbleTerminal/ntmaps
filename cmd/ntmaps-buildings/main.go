@@ -26,7 +26,7 @@
 // tile's children in one step:
 //
 //	<out>/tileset.json
-//	<out>/content/<L>/<x>/<y>.glb           levels 4 to 15
+//	<out>/content/<L>/<x>/<y>.glb           levels 0 to 15
 //	<out>/subtrees/<L>/<x>/<y>.subtree
 //	<out>/state/                            the generator's own
 //
@@ -39,7 +39,7 @@
 //	<out>/meshes/content/<L>/<x>/<y>.glb    levels 12 to 15
 //	<out>/meshes/subtrees/<L>/<x>/<y>.subtree
 //	<out>/splats/tileset.json               the splat tileset
-//	<out>/splats/content/<L>/<x>/<y>.glb    levels 4 to 14
+//	<out>/splats/content/<L>/<x>/<y>.glb    levels 0 to 14
 //	<out>/splats/subtrees/<L>/<x>/<y>.subtree
 //	<out>/state/                            the generator's own
 //
@@ -63,7 +63,7 @@
 // (added, rewritten or removed), so a run that stops is resumed by running
 // the same command again, and a failed rebake leaves the cell as it was.
 //
-// After the cells comes the overview: levels 4 to 7, splats alone, whose
+// After the cells comes the overview: levels 0 to 7, splats alone, whose
 // tiles span several cells, are built from the kept squares of every cell
 // in <out> that has a manifest, and recorded in <out>/state/overview.json.
 // It is built in full whenever a cell was baked or there is no record (a

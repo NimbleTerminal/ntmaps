@@ -160,7 +160,7 @@ func checkDrawn(t *testing.T, baked map[worldtiles.Tile]worldtiles.TileResult, t
 	return meshes, clouds
 }
 
-// A dataset baked as two tilesets, splats at levels 4 to 14 and meshes at
+// A dataset baked as two tilesets, splats at levels 0 to 14 and meshes at
 // 12 to 15, both refining by replacement with the same geometric errors, is
 // handed over by nt3d's reader from splats to meshes as the camera comes
 // in, opened at the root tileset that names both: from afar only the coarse
@@ -282,8 +282,8 @@ func TestTilesetsOpenApartAndTogether(t *testing.T) {
 	buildings := fixtureBuildings(t)
 	baked := bakeWorldTiles(t, worldtiles.Split, buildings, dir)
 	leaf := worldtiles.TileAt(worldtiles.MinMeshLevel, lat, lon)
-	if r := baked[leaf]; !r.Leaf || r.SplatGLB != nil || r.Meshed != 4 || len(baked) != 5+4 {
-		t.Fatalf("the level-12 tile %+v of %d baked tiles; want a leaf of 4 meshes, under four tiles of splats and the overview's four", r.ManifestTile(), len(baked))
+	if r := baked[leaf]; !r.Leaf || r.SplatGLB != nil || r.Meshed != 4 || len(baked) != 5+8 {
+		t.Fatalf("the level-12 tile %+v of %d baked tiles; want a leaf of 4 meshes, under four tiles of splats and the overview's eight", r.ManifestTile(), len(baked))
 	}
 	meshes := filepath.Join(dir, filepath.FromSlash(worldtiles.TilesetPath(worldtiles.Meshes)))
 	splats := filepath.Join(dir, filepath.FromSlash(worldtiles.TilesetPath(worldtiles.Splats)))
@@ -366,10 +366,10 @@ func TestSplatTileWithNoContentReplacesItsParent(t *testing.T) {
 }
 
 // Above the bake cells a dataset of either layout holds an overview: splats
-// alone at levels 4 to 7, merged from the cells below. From farther than a level-8 tile is
+// alone at levels 0 to 7, merged from the cells below. From farther than a level-8 tile is
 // wanted the reader draws one overview tile, coarser the farther the camera
-// is, so the buildings stay in view; only beyond level 4's range, where the
-// reader stops at an empty tile of levels 0 to 3, is nothing drawn.
+// is, up to the one tile of level 0, so the buildings stay in view from any
+// distance.
 //
 // By the arithmetic above TestSplatLODTileset a level-L tile is wanted
 // within about 22000 km / 2^L, but the reader measures to the nearest point
@@ -411,9 +411,22 @@ func overviewLODTileset(t *testing.T, layout worldtiles.Layout) {
 				c.distance/1000, tile.level, tile.x, tile.y, tile.splats, tile.mesh, tile.cloud, st.SplatsSelected, c.level)
 		}
 	}
-	// Past level 4's range the reader stops above the overview.
-	if tiles, st := settleAt(t, dir, lat, lon, 10_000_000); len(tiles) != 0 || st.SplatsSelected != 0 {
-		t.Errorf("at 10000 km: %d tiles and %d splats drawn, want none: levels 0 to 3 are empty", len(tiles), st.SplatsSelected)
+	// Farther still, level 3 and then level 2 take over and something is
+	// always drawn. nt3d's camera goes no farther than 10000 km, where a view
+	// this tall wants level 2; a shorter one wants levels 1 and 0.
+	last := 4
+	for _, distance := range []float64{5.5e6, 6e6, 7e6, 8e6, 9e6, 1e7} {
+		tiles, st := settleAt(t, dir, lat, lon, distance)
+		if len(tiles) != 1 || tiles[0].splats == 0 || !tiles[0].cloud || tiles[0].mesh || st.SplatsSelected != tiles[0].splats {
+			t.Fatalf("at %.0f km: %+v (%+v), want one overview tile", distance/1000, tiles, st)
+		}
+		if tiles[0].level > last {
+			t.Errorf("at %.0f km: level %d, finer than level %d nearer by", distance/1000, tiles[0].level, last)
+		}
+		last = tiles[0].level
+	}
+	if last != 2 {
+		t.Errorf("from the farthest the reader draws level %d, want 2", last)
 	}
 }
 
@@ -437,7 +450,7 @@ func overviewSplatNodeScale(t *testing.T, layout worldtiles.Layout) {
 	baked := bakeWorldTiles(t, layout, fixtureBuildings(t), dir)
 	// The tile does carry a scale: its glb has a matrix that is not a
 	// rigid placement.
-	top := worldtiles.TileAt(worldtiles.MinOverviewLevel, lat, lon)
+	top := worldtiles.TileAt(4, lat, lon)
 	if glb := baked[top].Content(layout.SplatKind()); glb == nil || layout == worldtiles.Single && !bytes.Contains(glb, []byte(`"name":"splats","mesh":0,"matrix":[`)) {
 		t.Fatalf("the level-4 tile's glb (%d bytes) has no matrix on its splats node", len(glb))
 	}

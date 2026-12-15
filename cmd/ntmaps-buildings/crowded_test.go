@@ -127,10 +127,10 @@ func TestCrowdedBake(t *testing.T) {
 	wantContains(t, "report", stdout, "1 baked", "64 buildings in 8 tiles",
 		"\nleaves      0 at level 12, 0 at level 13, 0 at level 14, 1 at level 15\n",
 		"\nmeshes L13  1 tile, ", "\nmeshes L14  1 tile, ", "\nmeshes L15  1 tile, ", "\nmeshes all  3 tiles, ",
-		"\nsplats L4   1 tile, ", "\nsplats L14  1 tile, ", "\nsplats all  11 tiles, ",
+		"\nsplats L4   1 tile, ", "\nsplats L14  1 tile, ", "\nsplats all  15 tiles, ",
 		fmt.Sprintf("\nlargest     meshes 15/%d/%d, %d bytes; splats ", fixtureDeep.X, fixtureDeep.Y, m.Tiles[7].MeshBytes),
 		"\nfootprints  65 meshed, 0 dropped as invalid\n",
-		"\ndataset     1 cells, 64 buildings; meshes: 3 tiles, ", "; splats: 11 tiles, ", uploadLine(t, out, 64))
+		"\ndataset     1 cells, 64 buildings; meshes: 3 tiles, ", "; splats: 15 tiles, ", uploadLine(t, out, 64))
 	if strings.Contains(stdout, "meshes L12 ") || strings.Contains(stdout, "splats L15 ") {
 		t.Errorf("the report lists a level a tileset has nothing at:\n%s", stdout)
 	}

@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"nimbleterminal.dev/ntmaps/city"
+	"nimbleterminal.dev/ntmaps/city/bake"
 )
 
 // overviewTile7 is the level-7 tile the overview tests merge into, and
@@ -46,10 +47,10 @@ func tileDrop(t Tile, x, y float64) float64 {
 }
 
 func TestOverviewConstants(t *testing.T) {
-	if MinOverviewLevel != 4 || MinOverviewLevel >= MinContentLevel {
+	if MinOverviewLevel != 0 || overviewFrameLevel != 4 {
 		t.Fatalf("MinOverviewLevel = %d", MinOverviewLevel)
 	}
-	for level, want := range map[int]float64{7: 800, 6: 1600, 5: 3200, 4: 6400} {
+	for level, want := range map[int]float64{7: 800, 6: 1600, 5: 3200, 4: 6400, 3: 12800, 0: 102400} {
 		if got := MergeSize(level); got != want {
 			t.Errorf("MergeSize(%d) = %v, want %v", level, got, want)
 		}
@@ -127,7 +128,7 @@ func TestMergeOverviewMoments(t *testing.T) {
 // An isolated building is drawn no narrower than an eighth of its level's
 // square, so it is not a speck from the distance its tile is seen at.
 func TestMergeOverviewSigmaFloor(t *testing.T) {
-	for level := 7; level >= MinOverviewLevel; level-- {
+	for level := 7; level >= overviewFrameLevel; level-- {
 		tile := overviewTile7.Ancestor(level)
 		q := squareAt(tile, 100, 100)
 		q.Area, q.XX, q.YY = 50, 2, 2
@@ -226,9 +227,12 @@ func TestBuildOverviewTiles(t *testing.T) {
 	out := overviewRun(t, squares, 1)
 
 	want := map[Tile]int{t7: 3, east: 2}
-	for level := 6; level >= MinOverviewLevel; level-- {
+	for level := 6; level >= overviewFrameLevel; level-- {
 		want[t7.Ancestor(level)] += 3
 		want[east.Ancestor(level)] += 2
+	}
+	for level := overviewFrameLevel - 1; level >= MinOverviewLevel; level-- {
+		want[t7.Ancestor(level)] = 4 // two squares 10 km apart share one of 12.8 km
 	}
 	got := map[Tile]int{}
 	for tile, r := range out {
@@ -301,7 +305,7 @@ func TestOverviewHierarchy(t *testing.T) {
 		below[tile] = append(below[tile], q)
 	}
 	var level7 []Square
-	for level := 7; level >= MinOverviewLevel; level-- {
+	for level := 7; level >= overviewFrameLevel; level-- {
 		next := map[Tile][]Square{}
 		area := 0.0
 		for tile, in := range below {
@@ -310,7 +314,7 @@ func TestOverviewHierarchy(t *testing.T) {
 				t.Fatalf("tile %s: %d splats and %d squares from %d", tileName(tile), len(splats), len(merged), len(in))
 			}
 			area += totalArea(merged)
-			if level > MinOverviewLevel {
+			if level > overviewFrameLevel {
 				next[tile.Ancestor(level-1)] = append(next[tile.Ancestor(level-1)], merged...)
 			}
 			if level == 7 {
@@ -358,8 +362,8 @@ func TestOverviewHierarchy(t *testing.T) {
 func TestBuildOverviewDeterministic(t *testing.T) {
 	squares := overviewCity()
 	first := overviewRun(t, squares, 1)
-	if len(first) != 2+3 {
-		t.Fatalf("%d tiles, want two at level 7 and one at each of 6, 5 and 4", len(first))
+	if len(first) != 2+7 {
+		t.Fatalf("%d tiles, want two at level 7 and one at each of 6 to 0", len(first))
 	}
 	rng := rand.New(rand.NewSource(1))
 	for _, workers := range []int{1, 3, 16} {
@@ -381,7 +385,8 @@ func TestBuildOverviewDeterministic(t *testing.T) {
 	}
 }
 
-// Tiles are emitted a level-4 tile at a time, level 7 first, in x, y order.
+// Tiles are emitted a level-4 tile at a time, level 7 first, in x, y order,
+// and then levels 3 to 0.
 func TestBuildOverviewOrder(t *testing.T) {
 	squares := overviewCity()
 	far := Tile{Level: 8, X: 3, Y: 100}
@@ -405,7 +410,8 @@ func TestBuildOverviewOrder(t *testing.T) {
 	}
 	t7 := overviewTile7
 	want := []Tile{far.Ancestor(7), far.Ancestor(6), far.Ancestor(5), far.Ancestor(4),
-		{Level: 7, X: t7.X - 1, Y: t7.Y}, t7, t7.Ancestor(6), t7.Ancestor(5), t7.Ancestor(4)}
+		{Level: 7, X: t7.X - 1, Y: t7.Y}, t7, t7.Ancestor(6), t7.Ancestor(5), t7.Ancestor(4),
+		far.Ancestor(3), t7.Ancestor(3), far.Ancestor(2), t7.Ancestor(2), far.Ancestor(1), t7.Ancestor(1), {}}
 	if !slices.Equal(got, want) {
 		t.Errorf("emitted %v, want %v", got, want)
 	}
@@ -453,8 +459,93 @@ func TestBuildOverviewErrors(t *testing.T) {
 		t.Errorf("no cells: %d tiles, err %v", n, err)
 	}
 	// A cell named twice is read once.
-	if err := BuildOverview(ctx, []Tile{cell, cell}, load, count, OverviewOptions{Layout: Split}); err != nil || n != 4 {
-		t.Errorf("a cell twice: %d tiles, err %v; want 4", n, err)
+	if err := BuildOverview(ctx, []Tile{cell, cell}, load, count, OverviewOptions{Layout: Split}); err != nil || n != 8 {
+		t.Errorf("a cell twice: %d tiles, err %v; want 8", n, err)
+	}
+}
+
+// Levels 0 to 3 are merged in the frames of the level-4 tiles below, so a
+// Gaussian stays on the ground wherever its tile's plane goes: cities on
+// opposite sides of the Earth, which fall on one square of the level-0
+// tile's plane, are two Gaussians, each a ball in its own place.
+func TestCoarseOverviewAroundTheGlobe(t *testing.T) {
+	places := []city.Geodetic{{Lat: 20.5, Lon: 30.5}, {Lat: 20.5, Lon: 149.5}, {Lat: -60, Lon: -175}}
+	squares := map[Tile][]Square{}
+	for _, g := range places {
+		cell := TileAt(BakeLevel, g.Lat, g.Lon)
+		q := squareAt(cell, 0, 0)
+		q.Lat, q.Lon = g.Lat, g.Lon
+		squares[cell] = append(squares[cell], q)
+	}
+	enu := centerFrame(Tile{})
+	if a, b := enu.Project(places[0]), enu.Project(places[1]); !near(a.X, b.X, 1) || !near(a.Y, b.Y, 1) {
+		t.Fatalf("the first two places are at %v and %v, want one place on the level-0 plane", a, b)
+	}
+
+	got := map[Tile][]bake.Splat{}
+	for cell, sq := range squares {
+		for level := overviewFrameLevel - 1; level >= 0; level-- {
+			splats, merged := mergeCoarse(cell.Ancestor(overviewFrameLevel), level, slices.Clone(sq))
+			if totalArea(merged) != totalArea(sq) {
+				t.Errorf("level %d holds %v m², want %v", level, totalArea(merged), totalArea(sq))
+			}
+			got[cell.Ancestor(level)] = append(got[cell.Ancestor(level)], splats...)
+		}
+	}
+	if n := len(got[Tile{}]); n != len(places) {
+		t.Errorf("%d splats at level 0, want %d", n, len(places))
+	}
+	for tile, splats := range got {
+		frame, want := centerFrame(tile), MergeSize(tile.Level)/8
+		for _, s := range splats {
+			if s.Sigma != [3]float64{want, want, want} || s.Yaw != 0 {
+				t.Errorf("tile %s: sigma %v, yaw %v; want a ball of %v m", tileName(tile), s.Sigma, s.Yaw, want)
+			}
+			at, _ := frame.Unproject(city.Vec3{X: s.Position[0], Y: -s.Position[2], Z: s.Position[1]})
+			if !slices.ContainsFunc(places, func(g city.Geodetic) bool {
+				// squareAt's blocks have their middle 20 m up.
+				return near(at.Lat, g.Lat, 1e-4) && near(at.Lon, g.Lon, 1e-4) && near(at.Height, 20, 1)
+			}) {
+				t.Errorf("tile %s: a splat at %+v, want one of %v", tileName(tile), at, places)
+			}
+		}
+	}
+
+	// The built dataset holds the same: one root tile with all three.
+	if out := overviewRun(t, squares, 4); out[Tile{}].Splats != len(places) {
+		t.Errorf("the level-0 tile holds %d splats, want %d", out[Tile{}].Splats, len(places))
+	}
+}
+
+// Moving a Gaussian to a tilted frame turns its colours with the ground:
+// the roof still shows from straight above the place, the wall from its
+// horizon.
+func TestMoveSplatColors(t *testing.T) {
+	from := city.ENU{Origin: city.Geodetic{Lat: 40, Lon: -74}}
+	to := city.ENU{Origin: city.Geodetic{}}
+	roof, wall := [3]float64{0.9, 0.5, 0.1}, [3]float64{0.2, 0.4, 0.6}
+	s := bake.Splat{Sigma: [3]float64{400, 5, 100}, Yaw: 1, Opacity: 0.5, SH: authorSH(roof, wall)}
+	moved := moveSplat(s, from, to)
+	if moved.Opacity != 0.5 || !near(moved.Sigma[0], 200, 1e-9) || moved.Sigma[1] != moved.Sigma[0] || moved.Sigma[2] != moved.Sigma[0] {
+		t.Errorf("moved = %+v, want a 200 m ball of opacity 0.5", moved)
+	}
+	// color is what a splat shows towards d, a direction in its frame.
+	color := func(s bake.Splat, d city.Vec3) (c [3]float64) {
+		for k := range 3 {
+			c[k] = 0.5 + shY00*s.SH[0][k] + shY1*(s.SH[1][k]*d.Z+s.SH[2][k]*d.Y+s.SH[3][k]*d.X)
+		}
+		return c
+	}
+	if c := color(s, city.Vec3{Z: 1}); !nearColour(c, roof) {
+		t.Fatalf("from above the splat shows %v, want its roof %v", c, roof)
+	}
+	zero := to.FromECEF(from.ToECEF(city.Vec3{}))
+	for _, d := range []city.Vec3{{Z: 1}, {X: 1}, {Y: 1}, {X: -0.6, Y: -0.8}, {X: 0.48, Y: -0.6, Z: 0.64}} {
+		v := to.FromECEF(from.ToECEF(d))
+		turned := city.Vec3{X: v.X - zero.X, Y: v.Y - zero.Y, Z: v.Z - zero.Z}
+		if got, want := color(moved, turned), color(s, d); !nearColour(got, want) {
+			t.Errorf("towards %v the moved splat shows %v, want %v", d, got, want)
+		}
 	}
 }
 
@@ -542,7 +633,7 @@ func TestOverviewFile(t *testing.T) {
 	if got, _, ok, err := ReadOverview(dir); err != nil || !ok || len(got) != 0 {
 		t.Errorf("empty: %v, %v, %v", got, ok, err)
 	}
-	for _, bad := range []OverviewTile{{Level: 8, X: 75, Y: 186}, {Level: 3, X: 1, Y: 1}, {Level: 7, X: 128, Y: 0}} {
+	for _, bad := range []OverviewTile{{Level: 8, X: 75, Y: 186}, {Level: -1}, {Level: 3, X: 8, Y: 1}, {Level: 7, X: 128, Y: 0}} {
 		if err := WriteOverview(dir, Split, []OverviewTile{bad}); err == nil || !strings.HasPrefix(err.Error(), "worldtiles: write overview: ") {
 			t.Errorf("tile %+v: err = %v", bad, err)
 		}

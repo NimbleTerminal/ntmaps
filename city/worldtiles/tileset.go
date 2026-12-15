@@ -19,7 +19,7 @@ import (
 // FormatVersion is the lowest bake version this code writes: a dataset's
 // tiles are in the content and layout of its bake version (Manifest
 // BakeVersion). Bump it when tile content or layout changes. Version 3
-// added the overview tiles at levels 4 to 7, built from squares that a
+// added the overview tiles at levels 0 to 7, built from squares that a
 // version 2 dataset's cells did not keep. Version 4 made a tile with few
 // buildings a leaf, declared the attributes of a splat primitive, and gave
 // a dataset one of two layouts (Layout): one tileset whose tiles hold
@@ -457,13 +457,13 @@ type rootTilesetChild struct {
 // splat tileset's the two splat extensions. The glbs of a Single dataset
 // differ: one with a mesh requires KHR_mesh_quantization and only uses the
 // splat extensions, if it has splats, and one of splats alone, as every
-// tile at levels 4 to 11 is, requires the splat extensions and does not
+// tile at levels 0 to 11 is, requires the splat extensions and does not
 // use KHR_mesh_quantization. The declaration is of the tileset, not of a tile:
 // what its content may use, and what a client must support to load all of
 // its content. So both lists are the union over the glbs, all three
 // extensions, though no one glb requires all three: a client without
 // KHR_mesh_quantization cannot draw the tiles with a mesh, and one without
-// the splat extensions cannot draw any tile at levels 4 to 11, and each
+// the splat extensions cannot draw any tile at levels 0 to 11, and each
 // learns so here before it fetches a tile. A client that goes on regardless finds the
 // narrower truth in each glb's own lists, where a mixed tile requires the
 // mesh's extension alone, and can draw that tile's mesh.
@@ -507,7 +507,7 @@ func contentExtensions(kind Kind) (used, required []string) {
 // another layout, or whose cell is not a level-8 cell or whose tiles are
 // not a cell's (Manifest.check: a mesh outside levels 12 to 15, splats
 // outside 8 to 14, a tile below a leaf or without its parent, and the
-// like), or an overview tile outside levels 4 to 7, is an error, and
+// like), or an overview tile outside levels 0 to 7, is an error, and
 // nothing is written. Each tileset.json's asset carries meta's copyright
 // and, beside it as in a glTF asset, its generator.
 func WriteTileset(dir string, layout Layout, manifests []Manifest, overview []OverviewTile, meta TilesetMeta) error {

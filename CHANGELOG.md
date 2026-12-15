@@ -1,5 +1,13 @@
 # `ntmaps` CHANGELOG
 
+## Unreleased
+
+- `ntmaps-buildings` and `city/worldtiles` continue the overview up to the
+  root: levels 0 to 3 are no longer empty, so buildings stay in view however
+  far out the camera goes. Levels 4 to 15 are unchanged, and so is the bake
+  version. To add the new levels to a v0.7.0 dataset without baking a cell,
+  run the same bake again or use `-tileset-only`.
+
 ## v0.7.0 (2026-12-15)
 
 Build an offline map from a tile service, a large image, or GeoJSON. Turn

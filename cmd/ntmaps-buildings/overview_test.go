@@ -26,7 +26,7 @@ func overviewTiles(t *testing.T, out string) []worldtiles.OverviewTile {
 }
 
 // fixtureOverview are the overview tiles above the fixture's cell, as the
-// record lists them: levels 4 to 7.
+// record lists them: levels 0 to 7.
 func fixtureOverview() []worldtiles.Tile {
 	var tiles []worldtiles.Tile
 	for level := worldtiles.MinOverviewLevel; level < worldtiles.MinContentLevel; level++ {
@@ -72,8 +72,8 @@ func TestOverviewBaked(t *testing.T) {
 
 	tiles := overviewTiles(t, out)
 	glbs := content(t, out)
-	if len(tiles) != 4 || len(glbs) != fixtureTiles+4 {
-		t.Fatalf("%d overview tiles and %d content files, want 4 and %d", len(tiles), len(glbs), fixtureTiles+4)
+	if len(tiles) != fixtureOverviewTiles || len(glbs) != fixtureTiles+fixtureOverviewTiles {
+		t.Fatalf("%d overview tiles and %d content files, want %d and %d", len(tiles), len(glbs), fixtureOverviewTiles, fixtureTiles+fixtureOverviewTiles)
 	}
 	bytesTotal, splats := 0, 0
 	for i, want := range fixtureOverview() {
@@ -97,10 +97,10 @@ func TestOverviewBaked(t *testing.T) {
 		t.Fatalf("subtrees %v", got)
 	}
 	// Both root subtrees mark the cell and the tiles above it; the splat
-	// tileset's alone has the four overview tiles as content.
+	// tileset's alone has the overview tiles as content.
 	overview := tileSet(fixtureOverview()...)
 	if want := worldtiles.EncodeSubtree(worldtiles.Tile{}, tileSet(fixtureCell), overview); !bytes.Equal(rootSubtree(t, out, worldtiles.Splats), want) {
-		t.Error("the splat tileset's root subtree does not mark the cell and the four overview tiles above it")
+		t.Error("the splat tileset's root subtree does not mark the cell and the overview tiles above it")
 	}
 	if want := worldtiles.EncodeSubtree(worldtiles.Tile{}, tileSet(fixtureCell), nil); !bytes.Equal(rootSubtree(t, out, worldtiles.Meshes), want) {
 		t.Error("the mesh tileset's root subtree does not mark the cell, and no content")
@@ -117,20 +117,20 @@ func TestOverviewBaked(t *testing.T) {
 		meshBytes += mt.MeshBytes
 		splatBytes += mt.SplatBytes
 	}
-	dataset := fmt.Sprintf("\ndataset     1 cells, 4 buildings; meshes: 1 tile, %d bytes; splats: 8 tiles, %d bytes\n", meshBytes, splatBytes+bytesTotal)
+	dataset := fmt.Sprintf("\ndataset     1 cells, 4 buildings; meshes: 1 tile, %d bytes; splats: 12 tiles, %d bytes\n", meshBytes, splatBytes+bytesTotal)
 	wantContains(t, "report", stdout,
-		fmt.Sprintf("\noverview    4 tiles, %d bytes, %d splats at levels 4 to 7\n", bytesTotal, splats),
+		fmt.Sprintf("\noverview    8 tiles, %d bytes, %d splats at levels 0 to 7\n", bytesTotal, splats),
 		fmt.Sprintf("\nthis run    4 buildings in 5 tiles, %d bytes", cellBytes),
 		dataset, uploadLine(t, out, 4))
-	if i, j := strings.Index(stdout, "\nsplats L4 "), strings.Index(stdout, "\nsplats L8 "); i < 0 || j < i {
-		t.Errorf("the splat tileset's levels are not listed from 4:\n%s", stdout)
+	if i, j := strings.Index(stdout, "\nsplats L0 "), strings.Index(stdout, "\nsplats L8 "); i < 0 || j < i {
+		t.Errorf("the splat tileset's levels are not listed from 0:\n%s", stdout)
 	}
 
 	// A rerun bakes no cell and keeps the overview as it is.
 	before := files(t, out, "")
 	stdout, _ = mustBake(t, bakeArgs(extract, out)...)
 	wantContains(t, "second report", stdout,
-		fmt.Sprintf("\noverview    4 tiles, %d bytes, %d splats at levels 4 to 7 (kept: no cell was baked)\n", bytesTotal, splats),
+		fmt.Sprintf("\noverview    8 tiles, %d bytes, %d splats at levels 0 to 7 (kept: no cell was baked)\n", bytesTotal, splats),
 		dataset, uploadLine(t, out, 4))
 	if !reflect.DeepEqual(files(t, out, ""), before) {
 		t.Error("the rerun changed the dataset's files")
@@ -148,7 +148,7 @@ func TestOverviewBaked(t *testing.T) {
 	writeFile(t, note, []byte("not a tile"))
 	stdout, _ = mustBake(t, "-out", out, "-release", release, "-tileset-only")
 	wantContains(t, "tileset-only report", stdout,
-		fmt.Sprintf("\noverview    4 tiles, %d bytes, %d splats at levels 4 to 7\n", bytesTotal, splats), dataset)
+		fmt.Sprintf("\noverview    8 tiles, %d bytes, %d splats at levels 0 to 7\n", bytesTotal, splats), dataset)
 	if !exists(note) {
 		t.Error("a file that is not a tile was removed")
 	}
@@ -159,6 +159,23 @@ func TestOverviewBaked(t *testing.T) {
 		t.Error("-tileset-only did not put the overview back as it was")
 	}
 
+	// A record of a baker that made levels 4 to 7 alone does not count as
+	// the overview: the next run builds it in full, without baking a cell.
+	short, layout, _, err := worldtiles.ReadOverview(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	short = slices.DeleteFunc(short, func(ot worldtiles.OverviewTile) bool { return ot.Level < 4 })
+	if err := worldtiles.WriteOverview(out, layout, short); err != nil {
+		t.Fatal(err)
+	}
+	stdout, _ = mustBake(t, bakeArgs(extract, out)...)
+	wantContains(t, "report over an older overview", stdout, "0 baked", "1 skipped",
+		fmt.Sprintf("\noverview    8 tiles, %d bytes, %d splats at levels 0 to 7\n", bytesTotal, splats))
+	if !reflect.DeepEqual(files(t, out, ""), before) {
+		t.Error("the older overview was not built up to level 0")
+	}
+
 	// A run that stopped before the overview was built (no record) builds
 	// it on the next run, without baking a cell.
 	if err := os.Remove(filepath.Join(out, "state", "overview.json")); err != nil {
@@ -166,7 +183,7 @@ func TestOverviewBaked(t *testing.T) {
 	}
 	stdout, _ = mustBake(t, bakeArgs(extract, out)...)
 	wantContains(t, "resumed report", stdout, "0 baked", "1 skipped",
-		fmt.Sprintf("\noverview    4 tiles, %d bytes, %d splats at levels 4 to 7\n", bytesTotal, splats), "\nsplats L4 ")
+		fmt.Sprintf("\noverview    8 tiles, %d bytes, %d splats at levels 0 to 7\n", bytesTotal, splats), "\nsplats L4 ")
 	if strings.Contains(stdout, "\nsplats L8 ") {
 		t.Errorf("a run that baked no cell reports level 8:\n%s", stdout)
 	}
@@ -180,7 +197,7 @@ func TestOverviewBaked(t *testing.T) {
 func TestOverviewRemovedWithBuildings(t *testing.T) {
 	extract, out := extractDir(t), t.TempDir()
 	mustBake(t, bakeArgs(extract, out)...)
-	if !exists(worldtiles.SquaresPath(out, fixtureCell)) || len(overviewTiles(t, out)) != 4 {
+	if !exists(worldtiles.SquaresPath(out, fixtureCell)) || len(overviewTiles(t, out)) != fixtureOverviewTiles {
 		t.Fatal("no overview to remove")
 	}
 	stdout, _ := mustBake(t, bakeArgs(emptyExtract(t), out, "-force", "-allow-missing")...)
@@ -201,7 +218,7 @@ func TestOverviewRemovedWithBuildings(t *testing.T) {
 			t.Errorf("%s: the root subtree still marks something", kind)
 		}
 	}
-	wantContains(t, "report", stdout, "\noverview    0 tiles, 0 bytes, 0 splats at levels 4 to 7\n",
+	wantContains(t, "report", stdout, "\noverview    0 tiles, 0 bytes, 0 splats at levels 0 to 7\n",
 		"\ndataset     1 cells, 0 buildings; meshes: 0 tiles, 0 bytes; splats: 0 tiles, 0 bytes\n", uploadLine(t, out, 0))
 }
 
@@ -227,7 +244,7 @@ func TestOverviewMissingSquares(t *testing.T) {
 				t.Fatalf("exit %d, want 1\n%s%s", code, stdout, stderr)
 			}
 			wantContains(t, "stderr", stderr, "ntmaps-buildings: overview: ", "8-75-186.squares.gz", "-force", "the cells' tiles are in the tilesets without the overview levels")
-			wantContains(t, "report", stdout, "\noverview    not built: the splat tileset has no levels 4 to 7\n", "\ndataset     1 cells, 4 buildings; meshes: 1 tile, ", "; splats: 4 tiles, ")
+			wantContains(t, "report", stdout, "\noverview    not built: the splat tileset has no levels 0 to 7\n", "\ndataset     1 cells, 4 buildings; meshes: 1 tile, ", "; splats: 4 tiles, ")
 			if exists(worldtiles.OverviewPath(out)) {
 				t.Error("an overview that failed is recorded")
 			}
@@ -294,8 +311,8 @@ func TestOverviewInterrupted(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("exit %d, want 1\n%s%s", code, stdout, stderr)
 	}
-	wantContains(t, "report", stdout, "1 baked", "\noverview    not built: the splat tileset has no levels 4 to 7\n", "\ndataset     1 cells, 4 buildings; meshes: 1 tile, ", "; splats: 4 tiles, ")
-	wantContains(t, "stderr", stderr, "ntmaps-buildings: overview: interrupted before the overview levels (4 to 7) were built", "run the same command again", "no cell is baked again")
+	wantContains(t, "report", stdout, "1 baked", "\noverview    not built: the splat tileset has no levels 0 to 7\n", "\ndataset     1 cells, 4 buildings; meshes: 1 tile, ", "; splats: 4 tiles, ")
+	wantContains(t, "stderr", stderr, "ntmaps-buildings: overview: interrupted before the overview levels (0 to 7) were built", "run the same command again", "no cell is baked again")
 	if strings.Contains(stderr, "fix the cause") {
 		t.Errorf("an interrupt is reported as a fault:\n%s", stderr)
 	}
@@ -310,8 +327,8 @@ func TestOverviewInterrupted(t *testing.T) {
 	}
 
 	stdout, _ = mustBake(t, bakeArgs(extract, out)...)
-	wantContains(t, "resumed report", stdout, "0 baked", "1 skipped", "\noverview    4 tiles, ")
-	if len(overviewTiles(t, out)) != 4 {
+	wantContains(t, "resumed report", stdout, "0 baked", "1 skipped", "\noverview    8 tiles, ")
+	if len(overviewTiles(t, out)) != fixtureOverviewTiles {
 		t.Error("the next run did not build the overview")
 	}
 }

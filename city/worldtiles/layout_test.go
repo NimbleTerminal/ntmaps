@@ -436,7 +436,7 @@ func TestWriteTilesetSingle(t *testing.T) {
 	if !slices.Equal(names(tiles), names(wantTiles)) || !slices.Equal(names(content), names(wantContent)) {
 		t.Errorf("available %v\nwant %v\ncontent %v\nwant %v", names(tiles), names(wantTiles), names(content), names(wantContent))
 	}
-	if content[bare] || !tiles[bare] || !content[deep] || !content[early] || !content[m.Cell.Ancestor(4)] || content[m.Cell.Ancestor(3)] {
+	if content[bare] || !tiles[bare] || !content[deep] || !content[early] || !content[m.Cell.Ancestor(4)] || !content[Tile{}] {
 		t.Errorf("content %v: want the tile with nothing to draw available with no content, between its parent and its child", names(content))
 	}
 
