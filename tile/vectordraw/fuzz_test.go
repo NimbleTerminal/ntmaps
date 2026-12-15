@@ -16,6 +16,7 @@ func FuzzStyle(f *testing.F) {
 	f.Add([]byte(`{"layers":[{"file":"p.geojson","filter":{"attribute":"POP_MAX","min":100000},"point":{"color":"#ffe9a8","radius":1,"scale":{"attribute":"POP_MAX","type":"sqrt","domain":[100000,20000000],"radius":[0.6,4],"brightness":[0.4,1]}}}]}`))
 	f.Add([]byte(`{"layers":[{"file":"a","fill":"#fff","filter":{"attribute":"x","equals":true},"min_zoom":1,"max_zoom":3}]}`))
 	f.Add([]byte(`{"layers":[{"file":"../a","fill":"#ggg"}]}`))
+	f.Add([]byte(`{"sizes":"globe","layers":[{"file":"a","stroke":"#000","width":1.5,"off":true},{"file":"b","fill":"#fff"}]}`))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		s, err := ParseStyle(data)
 		if err != nil {

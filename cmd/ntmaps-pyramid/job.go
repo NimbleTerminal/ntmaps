@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 
+	"nimbleterminal.dev/ntmaps/geodata"
 	"nimbleterminal.dev/ntmaps/tile"
 	"nimbleterminal.dev/ntmaps/tile/latlongrid"
 	"nimbleterminal.dev/ntmaps/tile/pmtiles"
@@ -80,6 +81,9 @@ type sourceSpec struct {
 
 	// For vector: the style file; the files it names are beside it.
 	StyleFile string `json:"style_file,omitempty"`
+	// For vector: the most each file may hold, when the defaults (64 MB,
+	// a million positions, 100,000 features) are too small for it.
+	Limits *limitsSpec `json:"limits,omitempty"`
 
 	// For latlon: the grid.
 	Grid *gridSpec `json:"grid,omitempty"`
@@ -97,6 +101,12 @@ type pictureSpec struct {
 	West  float64 `json:"west,omitempty"`
 	North float64 `json:"north,omitempty"`
 	East  float64 `json:"east,omitempty"`
+}
+
+type limitsSpec struct {
+	Bytes     int64 `json:"bytes,omitempty"`
+	Positions int   `json:"positions,omitempty"`
+	Features  int   `json:"features,omitempty"`
 }
 
 type gridSpec struct {
@@ -189,6 +199,9 @@ func (s sourceSpec) validate() error {
 			}
 		}
 	case "vector":
+		if l := s.Limits; l != nil && (l.Bytes < 0 || l.Positions < 0 || l.Features < 0) {
+			return errors.New("limits cannot be negative")
+		}
 		return need("a style_file", s.StyleFile)
 	case "latlon":
 		if err := need("a url", s.URL); err != nil {
@@ -315,8 +328,12 @@ func (s sourceSpec) open(ctx context.Context, e env) (pyramid.Source, error) {
 		if style, err = vectordraw.ParseStyle(raw); err != nil {
 			break
 		}
+		var limits geodata.Limits
+		if l := s.Limits; l != nil {
+			limits = geodata.Limits{Bytes: l.Bytes, Points: l.Positions, Features: l.Features}
+		}
 		out.Tiles, err = vectordraw.Open(style, os.DirFS(filepath.Dir(path)), vectordraw.Options{
-			Name: s.cacheName(), Attribution: s.Attribution, TileSize: s.TileSize, MaxZoom: s.MaxZoom,
+			Name: s.cacheName(), Attribution: s.Attribution, TileSize: s.TileSize, MaxZoom: s.MaxZoom, Limits: limits,
 		})
 	case "latlon":
 		// The template reads {z}/{y}/{x} as level/row/column.

@@ -45,8 +45,17 @@ const (
 //	}
 type Style struct {
 	// Background fills the tile first. Empty means transparent.
-	Background string  `json:"background,omitempty"`
-	Layers     []Layer `json:"layers"`
+	Background string `json:"background,omitempty"`
+	// Sizes says what a stroke width or a point radius measures. Empty or
+	// "pixels" means pixels of the picture wherever the shape is. "globe"
+	// is for a picture that will be wrapped round a sphere: sizes are
+	// pixels at the equator, and are scaled elsewhere so that a shape
+	// keeps its size and stays round on the sphere. In a Web Mercator
+	// tile that enlarges a shape by one over the cosine of its latitude;
+	// in the whole-Earth overview, whose pixels narrow toward the poles,
+	// it widens the shape east to west by the same factor.
+	Sizes  string  `json:"sizes,omitempty"`
+	Layers []Layer `json:"layers"`
 }
 
 // Layer draws one file's features. Fill colors polygons; Stroke and Width
@@ -62,9 +71,14 @@ type Layer struct {
 	Width  float64 `json:"width,omitempty"`
 	Point  *Point  `json:"point,omitempty"`
 	// MinZoom and MaxZoom, when set, limit the zooms the layer is drawn
-	// at. The whole-Earth overview counts as zoom 0.
+	// at. The whole-Earth overview counts as the zoom whose world is as
+	// wide as it or the next narrower: 2,048 pixels of 256-pixel tiles is
+	// zoom 3.
 	MinZoom *int `json:"min_zoom,omitempty"`
 	MaxZoom *int `json:"max_zoom,omitempty"`
+	// Off keeps the layer in the file but does not draw it, or read its
+	// file.
+	Off bool `json:"off,omitempty"`
 }
 
 // Filter keeps the features whose attribute passes. Equals compares with a
@@ -135,6 +149,11 @@ func (s Style) Validate() error {
 		if _, err := ParseColor(s.Background); err != nil {
 			return fmt.Errorf("%w: background: %v", ErrStyle, err)
 		}
+	}
+	switch s.Sizes {
+	case "", "pixels", "globe":
+	default:
+		return fmt.Errorf("%w: sizes %q (want pixels or globe)", ErrStyle, s.Sizes)
 	}
 	if len(s.Layers) == 0 || len(s.Layers) > maxLayers {
 		return fmt.Errorf("%w: %d layers (want 1..%d)", ErrStyle, len(s.Layers), maxLayers)

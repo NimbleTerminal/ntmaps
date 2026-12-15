@@ -473,3 +473,173 @@ func TestParseStyle(t *testing.T) {
 		}
 	}
 }
+
+// span is how many pixels of row y, and of column x, are mostly c.
+func span(img *image.RGBA, x, y int, c color.RGBA) (wide, tall int) {
+	b := img.Bounds()
+	for i := b.Min.X; i < b.Max.X; i++ {
+		if p := img.RGBAAt(i, y); p.R > 128 == (c.R > 128) && p.A > 128 {
+			wide++
+		}
+	}
+	for j := b.Min.Y; j < b.Max.Y; j++ {
+		if p := img.RGBAAt(x, j); p.R > 128 == (c.R > 128) && p.A > 128 {
+			tall++
+		}
+	}
+	return wide, tall
+}
+
+func TestGlobeSizes(t *testing.T) {
+	fsys := files(map[string]string{
+		"dots.geojson": collection(point(0, 0, ""), point(0, 60, "")),
+		"line.geojson": collection(line("[[-90,60],[-90,0]]")),
+	})
+	const layers = `"layers":[{"file":"dots.geojson","point":{"color":"#f00","radius":4}},
+		{"file":"line.geojson","stroke":"#f00","width":4}]}`
+	flat := mustOpen(t, `{`+layers, fsys, Options{TileSize: 256})
+	globe := mustOpen(t, `{"sizes":"globe",`+layers, fsys, Options{TileSize: 256})
+
+	// The whole-Earth picture: 512 by 256, so the equator is row 128 and
+	// 60 N is row 42.67. One over the cosine of 60 degrees is 2.
+	eq := func(s *Source) *image.RGBA {
+		img, err := s.Equirect(context.Background(), 512, 256)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return img.(*image.RGBA)
+	}
+	f, g := eq(flat), eq(globe)
+	for _, c := range []struct {
+		name       string
+		img        *image.RGBA
+		x, y       int
+		wide, tall int
+	}{
+		{"pixels, equator", f, 256, 128, 8, 8},
+		{"pixels, 60 N", f, 256, 43, 8, 8},
+		{"globe, equator", g, 256, 128, 8, 8},
+		{"globe, 60 N", g, 256, 43, 16, 8},
+	} {
+		wide, tall := span(c.img.SubImage(image.Rect(200, c.y-20, 312, c.y+20)).(*image.RGBA), c.x, c.y, red)
+		if abs(wide-c.wide) > 1 || abs(tall-c.tall) > 1 {
+			t.Errorf("overview dot, %s: %d wide and %d tall, want %d and %d", c.name, wide, tall, c.wide, c.tall)
+		}
+	}
+	// The line runs north to south at 90 W, column 128: 4 pixels wide at
+	// the equator end, 8 at 60 N on a globe.
+	for _, c := range []struct {
+		name string
+		img  *image.RGBA
+		y    int
+		want int
+	}{{"pixels, 55 N", f, 50, 4}, {"globe, near the equator", g, 124, 4}, {"globe, 59 N", g, 44, 8}} {
+		wide, _ := span(c.img.SubImage(image.Rect(100, 0, 160, 256)).(*image.RGBA), 128, c.y, red)
+		if abs(wide-c.want) > 1 {
+			t.Errorf("overview stroke, %s: %d wide, want %d", c.name, wide, c.want)
+		}
+	}
+
+	// A Web Mercator tile: the dot stays round and doubles at 60 N.
+	inside := files(map[string]string{"dots.geojson": collection(point(135, 5, ""), point(45, 60, ""))})
+	const dots = `"layers":[{"file":"dots.geojson","point":{"color":"#f00","radius":4}}]}`
+	flat = mustOpen(t, `{`+dots, inside, Options{TileSize: 256})
+	globe = mustOpen(t, `{"sizes":"globe",`+dots, inside, Options{TileSize: 256})
+	for _, c := range []struct {
+		name     string
+		s        *Source
+		lat, lon float64
+		want     int
+	}{{"pixels, 60 N", flat, 60, 45, 8}, {"globe, 5 N", globe, 5, 135, 8}, {"globe, 60 N", globe, 60, 45, 16}} {
+		img := drawTile(t, c.s, tile.ID{Z: 1, X: 1, Y: 0})
+		x, y, _ := tile.Project(c.lat, c.lon, 1, 256)
+		px, py := int(x)-256, int(y)
+		wide, tall := span(img.SubImage(image.Rect(px-20, py-20, px+20, py+20)).(*image.RGBA), px, py, red)
+		if abs(wide-c.want) > 1 || abs(tall-c.want) > 1 {
+			t.Errorf("tile dot, %s: %d wide and %d tall, want %d", c.name, wide, tall, c.want)
+		}
+	}
+
+	// A dot at the pole wraps the picture once: it must not panic, and
+	// fills its row.
+	polar := mustOpen(t, `{"sizes":"globe","layers":[{"file":"p.geojson","point":{"color":"#f00","radius":2}}]}`,
+		files(map[string]string{"p.geojson": collection(point(10, 90, ""), point(-170, -90, ""))}), Options{})
+	img, err := polar.Equirect(context.Background(), 128, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, y := range []int{0, 63} {
+		for x := 0; x < 128; x += 9 {
+			if c := img.(*image.RGBA).RGBAAt(x, y); c.R < 200 || c.A < 200 {
+				t.Fatalf("polar row %d, column %d: %v, want the dot all the way round", y, x, c)
+			}
+		}
+	}
+	if _, err := ParseStyle([]byte(`{"sizes":"miles","layers":[{"file":"a","fill":"#fff"}]}`)); !errors.Is(err, ErrStyle) {
+		t.Errorf("sizes miles: %v", err)
+	}
+}
+
+func abs(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+// Shapes sized for a globe still agree where tiles meet.
+func TestGlobeSizesJoinAcrossTiles(t *testing.T) {
+	fsys := files(map[string]string{
+		"l.geojson": collection(line("[[-170,70],[0,66.5],[170,-70]]"), line("[[0,80],[0,-80]]")),
+		"d.geojson": collection(point(0, 66.51, ""), point(180, 40, ""), point(-0.01, 0, "")),
+	})
+	s := mustOpen(t, `{"sizes":"globe","layers":[{"file":"l.geojson","stroke":"#f80c","width":5},
+		{"file":"d.geojson","point":{"color":"#08fc","radius":6}}]}`, fsys, Options{})
+	const z, ts = 2, 64
+	n := 1 << z
+	whole := image.NewRGBA(image.Rect(0, 0, n*ts, n*ts))
+	for y := range n {
+		for x := range n {
+			img := drawTile(t, s, tile.ID{Z: z, X: x, Y: y})
+			for j := range ts {
+				copy(whole.Pix[whole.PixOffset(x*ts, y*ts+j):], img.Pix[img.PixOffset(0, j):img.PixOffset(0, j)+4*ts])
+			}
+		}
+	}
+	// One tile as big as the world draws the same picture in one piece.
+	big := mustOpen(t, `{"sizes":"globe","layers":[{"file":"l.geojson","stroke":"#f80c","width":5},
+		{"file":"d.geojson","point":{"color":"#08fc","radius":6}}]}`, fsys, Options{TileSize: n * ts})
+	one := drawTile(t, big, tile.ID{})
+	worst := 0
+	for i := range whole.Pix {
+		worst = max(worst, abs(int(whole.Pix[i])-int(one.Pix[i])))
+	}
+	if worst > 2 {
+		t.Errorf("tiles differ from the same picture drawn whole by %d", worst)
+	}
+}
+
+func TestLayerOffAndOverviewZoom(t *testing.T) {
+	fsys := files(map[string]string{
+		"a.geojson": collection(polygon("", rect(-180, -90, 180, 90, true))),
+	})
+	// An off layer is not drawn and its file is not read: this one does
+	// not exist.
+	s := mustOpen(t, `{"background":"#000040","layers":[
+		{"file":"missing.geojson","fill":"#f00","off":true},
+		{"file":"a.geojson","fill":"#fff","min_zoom":2,"max_zoom":2}]}`, fsys, Options{})
+	if c := drawTile(t, s, tile.ID{Z: 2, X: 1, Y: 1}).RGBAAt(5, 5); c != white {
+		t.Errorf("zoom 2: %v", c)
+	}
+	// With 64-pixel tiles an overview counts as zoom 0 below 128 wide,
+	// zoom 1 from 128, zoom 2 from 256 and zoom 3 from 512.
+	for width, want := range map[int]color.RGBA{64: navy, 127: navy, 128: navy, 255: navy, 256: white, 511: white, 512: navy} {
+		img, err := s.Equirect(context.Background(), width, 32)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c := img.(*image.RGBA).RGBAAt(3, 3); c != want {
+			t.Errorf("overview %d wide: %v, want %v", width, c, want)
+		}
+	}
+}

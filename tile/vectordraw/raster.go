@@ -61,40 +61,63 @@ func (r *raster) edge(x0, y0, x1, y1 float64) {
 		if xa > xb {
 			xa, xb = xb, xa
 		}
-		// Far outside, only which side matters; this also keeps the
-		// integer conversions below in range.
-		xa = max(-1, min(float64(r.w)+1, xa))
-		xb = max(-1, min(float64(r.w)+1, xb))
-		fa, cb := math.Floor(xa), math.Ceil(xb)
-		ia, ib := int(fa), int(cb)
-		if ib <= ia+1 {
-			// Within one pixel column.
-			mid := (xa+xb)/2 - fa
-			r.add(row, ia, d-d*mid)
-			r.add(row, ia+1, d*mid)
+		// Far outside, only which side matters, and the integer
+		// conversions in span must stay in range. An edge that crosses
+		// from far outside into view is cut there, so the part in view
+		// keeps its true slope.
+		lo, hi := -1.0, float64(r.w)+1
+		if xa >= lo && xb <= hi {
+			r.span(row, xa, xb, d)
+		} else if xb <= lo || xa >= hi || xa == xb {
+			xc := max(lo, min(hi, xa))
+			r.span(row, xc, xc, d)
 		} else {
-			s := 1 / (xb - xa)
-			fx := xa - fa
-			a0 := s * (1 - fx) * (1 - fx) / 2
-			lx := xb - cb + 1
-			am := s * lx * lx / 2
-			r.add(row, ia, d*a0)
-			if ib == ia+2 {
-				r.add(row, ia+1, d*(1-a0-am))
-			} else {
-				a1 := s * (1.5 - fx)
-				r.add(row, ia+1, d*(a1-a0))
-				for xi := ia + 2; xi < ib-1; xi++ {
-					r.add(row, xi, d*s)
-				}
-				a2 := a1 + s*float64(ib-ia-3)
-				r.add(row, ib-1, d*(1-a2-am))
+			per := d / (xb - xa)
+			if xa < lo {
+				r.span(row, lo, lo, per*(lo-xa))
 			}
-			r.add(row, ib, d*am)
+			ua, ub := max(xa, lo), min(xb, hi)
+			r.span(row, ua, ub, per*(ub-ua))
+			if xb > hi {
+				r.span(row, hi, hi, per*(xb-hi))
+			}
 		}
 		x = xnext
 	}
 	r.used = true
+}
+
+// span adds the part of an edge that crosses one row between columns xa
+// and xb, xa <= xb, both within a pixel of the picture; d is the height it
+// covers, signed by its direction.
+func (r *raster) span(row int, xa, xb, d float64) {
+	fa, cb := math.Floor(xa), math.Ceil(xb)
+	ia, ib := int(fa), int(cb)
+	if ib <= ia+1 {
+		// Within one pixel column.
+		mid := (xa+xb)/2 - fa
+		r.add(row, ia, d-d*mid)
+		r.add(row, ia+1, d*mid)
+		return
+	}
+	s := 1 / (xb - xa)
+	fx := xa - fa
+	a0 := s * (1 - fx) * (1 - fx) / 2
+	lx := xb - cb + 1
+	am := s * lx * lx / 2
+	r.add(row, ia, d*a0)
+	if ib == ia+2 {
+		r.add(row, ia+1, d*(1-a0-am))
+	} else {
+		a1 := s * (1.5 - fx)
+		r.add(row, ia+1, d*(a1-a0))
+		for xi := ia + 2; xi < ib-1; xi++ {
+			r.add(row, xi, d*s)
+		}
+		a2 := a1 + s*float64(ib-ia-3)
+		r.add(row, ib-1, d*(1-a2-am))
+	}
+	r.add(row, ib, d*am)
 }
 
 // polygon adds a closed shape; its last point joins its first.

@@ -1,7 +1,6 @@
 package vectordraw
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"image"
@@ -64,6 +63,7 @@ type Source struct {
 	info       tile.Info
 	background color.RGBA
 	layers     []layer
+	globe      bool // Style.Sizes is "globe"
 
 	mu    sync.Mutex
 	zooms map[int]*prepared
@@ -110,7 +110,11 @@ func Open(style Style, files fs.FS, o Options) (*Source, error) {
 	limits := o.Limits
 	limits.Attributes = true
 	read := map[string]geodata.Data{}
+	s.globe = style.Sizes == "globe"
 	for i, sl := range style.Layers {
+		if sl.Off {
+			continue
+		}
 		data, ok := read[sl.File]
 		if !ok {
 			f, err := files.Open(sl.File)
@@ -230,8 +234,9 @@ type prepLayer struct {
 }
 
 type prepDot struct {
-	x, y, r float64
-	c       color.RGBA
+	x, y   float64
+	rx, ry float64
+	c      color.RGBA
 }
 
 // prepared is every layer projected into one picture's pixels and
@@ -239,6 +244,48 @@ type prepDot struct {
 type prepared struct {
 	world  float64
 	layers []prepLayer
+	// stretch, when not nil, is how much a size grows along x and along
+	// y at row y of the picture, for a style whose sizes are for a globe.
+	stretch func(y float64) (sx, sy float64)
+}
+
+// strokeStep is the most rows one piece of a stroke sized for a globe may
+// cross. Its width runs evenly between its ends, and the true width does
+// not, so long pieces are cut up.
+const strokeStep = 8
+
+// split cuts every segment of ps that crosses more than step rows into
+// equal pieces that do not.
+func split(ps []pt, step float64) []pt {
+	out := make([]pt, 0, len(ps))
+	for i, q := range ps {
+		if i > 0 {
+			a := ps[i-1]
+			if n := int(math.Ceil(math.Abs(q.y-a.y) / step)); n > 1 && n < 1<<16 {
+				for k := 1; k < n; k++ {
+					f := float64(k) / float64(n)
+					out = append(out, pt{a.x + (q.x-a.x)*f, a.y + (q.y-a.y)*f})
+				}
+			}
+		}
+		out = append(out, q)
+	}
+	return out
+}
+
+// maxStretch caps how far a shape is widened near a pole, where one over
+// the cosine of latitude has no bound: 89 degrees.
+const maxStretch = 57.3
+
+// size is a radius or half width r at row y, along x and along y. The
+// width is also kept under half the world, so a shape at a pole wraps the
+// picture once and no more.
+func (p *prepared) size(r, y float64) (rx, ry float64) {
+	if p.stretch == nil {
+		return r, r
+	}
+	sx, sy := p.stretch(y)
+	return min(r*sx, p.world/2), min(r*sy, p.world/2)
 }
 
 // simplify is Douglas-Peucker: it keeps the points that stand more than
@@ -302,8 +349,11 @@ func reverse(ps []pt) {
 }
 
 // prepare projects and simplifies every layer drawn at zoom.
-func (s *Source) prepare(zoom int, world float64, project func(lonLat) pt) *prepared {
+func (s *Source) prepare(zoom int, world float64, project func(lonLat) pt, stretch func(y float64) (sx, sy float64)) *prepared {
 	p := &prepared{world: world, layers: make([]prepLayer, len(s.layers))}
+	if s.globe {
+		p.stretch = stretch
+	}
 	proj := func(ring []lonLat) []pt {
 		out := make([]pt, len(ring))
 		for i, ll := range ring {
@@ -358,9 +408,15 @@ func (s *Source) prepare(zoom int, world float64, project func(lonLat) pt) *prep
 			ps := simplify(proj(line), tolerance)
 			pl.lines = append(pl.lines, path{ps, boxOf(ps)})
 		}
+		if p.stretch != nil && l.hasStroke {
+			for i := range pl.lines {
+				pl.lines[i].pts = split(pl.lines[i].pts, strokeStep)
+			}
+		}
 		for _, d := range l.dots {
 			at := project(d.at)
-			pl.dots = append(pl.dots, prepDot{at.x, at.y, d.radius, d.c})
+			rx, ry := p.size(d.radius, at.y)
+			pl.dots = append(pl.dots, prepDot{at.x, at.y, rx, ry, d.c})
 		}
 	}
 	return p
@@ -387,7 +443,12 @@ func (s *Source) zoom(z int) *prepared {
 		}
 	}
 	world := float64(s.info.Size()) * math.Exp2(float64(z))
-	p := s.prepare(z, world, mercator(world))
+	// One over the cosine of a Web Mercator row's latitude is the
+	// hyperbolic cosine of its distance from the equator.
+	p := s.prepare(z, world, mercator(world), func(y float64) (float64, float64) {
+		k := min(maxStretch, math.Cosh(math.Pi*(1-2*max(0, min(world, y))/world)))
+		return k, k
+	})
 	s.zooms[z] = p
 	return p
 }
@@ -518,20 +579,47 @@ func (s *Source) render(ctx context.Context, p *prepared, ox, oy float64, w, h i
 		}
 		if len(pl.lines) > 0 {
 			half := l.width / 2
-			reach := half + 1
-			edge := box{ox - reach, oy - reach, ox + float64(w) + reach, oy + float64(h) + reach}
+			// The widest a stroke gets in this picture is at whichever of
+			// its top and bottom rows is further from the equator.
+			pad := half * maxStretch
+			topX, topY := p.size(half, oy-pad)
+			bottomX, bottomY := p.size(half, oy+float64(h)+pad)
+			reachX, reachY := max(topX, bottomX)+1, max(topY, bottomY)+1
+			if p.stretch == nil {
+				reachX, reachY = half+1, half+1
+			}
+			edge := box{ox - reachX, oy - reachY, ox + float64(w) + reachX, oy + float64(h) + reachY}
 			z := newRaster(w, h)
 			sides := 8
 			if l.width > 4 {
 				sides = 16
 			}
-			ring := make([]pt, sides)
-			disc := func(c pt) {
+			ring := make([]pt, 0, 32)
+			// disc rounds a join or an end: a circle, or on a globe the
+			// ellipse that comes out round there.
+			disc := func(c pt, rx, ry float64) {
+				n := sides
+				if p.stretch != nil && max(rx, ry) > 8 {
+					n = 32
+				} else if p.stretch != nil && max(rx, ry) > 2 {
+					n = 16
+				}
+				ring = ring[:n]
 				for k := range ring {
-					a := 2 * math.Pi * float64(k) / float64(sides)
-					ring[k] = pt{c.x + half*math.Cos(a), c.y + half*math.Sin(a)}
+					a := 2 * math.Pi * float64(k) / float64(n)
+					ring[k] = pt{c.x + rx*math.Cos(a), c.y + ry*math.Sin(a)}
 				}
 				z.polygon(ring, ox, oy)
+			}
+			// side is how far an ellipse reaches along the unit normal
+			// (nx, ny): its support point, which for a circle is the
+			// normal times the radius.
+			side := func(nx, ny, rx, ry float64) (float64, float64) {
+				d := math.Hypot(rx*nx, ry*ny)
+				if d == 0 {
+					return 0, 0
+				}
+				return rx * rx * nx / d, ry * ry * ny / d
 			}
 			var quad [4]pt
 			for _, dx := range shifts {
@@ -544,7 +632,12 @@ func (s *Source) render(ctx context.Context, p *prepared, ox, oy float64, w, h i
 						// A disc at every point rounds the joins and
 						// the ends.
 						if q.x >= edge.x0 && q.x <= edge.x1 && q.y >= edge.y0 && q.y <= edge.y1 {
-							disc(q)
+							if p.stretch == nil {
+								disc(q, half, half)
+							} else {
+								rx, ry := p.size(half, q.y)
+								disc(q, rx, ry)
+							}
 						}
 						if i == 0 {
 							continue
@@ -560,10 +653,32 @@ func (s *Source) render(ctx context.Context, p *prepared, ox, oy float64, w, h i
 						if length == 0 {
 							continue
 						}
-						nx, ny := -ey/length*half, ex/length*half
 						// Wound the same way as the discs, so that
 						// overlapping pieces add up rather than cancel.
-						quad = [4]pt{{a.x - nx, a.y - ny}, {c.x - nx, c.y - ny}, {c.x + nx, c.y + ny}, {a.x + nx, a.y + ny}}
+						if p.stretch == nil {
+							nx, ny := -ey/length*half, ex/length*half
+							quad = [4]pt{{a.x - nx, a.y - ny}, {c.x - nx, c.y - ny}, {c.x + nx, c.y + ny}, {a.x + nx, a.y + ny}}
+						} else {
+							ux, uy := -ey/length, ex/length
+							// The width runs evenly from one end of the
+							// whole segment to the other, wherever this
+							// picture cuts it, so that tiles sharing the
+							// segment draw the same shape.
+							prx, pry := p.size(half, prev.y)
+							qrx, qry := p.size(half, q.y)
+							along := func(m pt) float64 {
+								if math.Abs(q.x-prev.x) >= math.Abs(q.y-prev.y) {
+									return (m.x - prev.x) / (q.x - prev.x)
+								}
+								return (m.y - prev.y) / (q.y - prev.y)
+							}
+							ta, tc := along(a), along(c)
+							arx, ary := prx+(qrx-prx)*ta, pry+(qry-pry)*ta
+							crx, cry := prx+(qrx-prx)*tc, pry+(qry-pry)*tc
+							ax, ay := side(ux, uy, arx, ary)
+							cx, cy := side(ux, uy, crx, cry)
+							quad = [4]pt{{a.x - ax, a.y - ay}, {c.x - cx, c.y - cy}, {c.x + cx, c.y + cy}, {a.x + ax, a.y + ay}}
+						}
 						z.polygon(quad[:], ox, oy)
 					}
 				}
@@ -572,29 +687,35 @@ func (s *Source) render(ctx context.Context, p *prepared, ox, oy float64, w, h i
 		}
 		for _, dx := range shifts {
 			for _, d := range pl.dots {
-				drawDot(dst, d.x+dx-ox, d.y-oy, d.r, d.c)
+				drawDot(dst, d.x+dx-ox, d.y-oy, d.rx, d.ry, d.c)
 			}
 		}
 	}
 	return dst, nil
 }
 
-// drawDot blends a disc over dst. Coverage is a function of where the
-// pixel is in the world, so two tiles sharing a disc agree along their
-// edge.
-func drawDot(dst *image.RGBA, cx, cy, r float64, c color.RGBA) {
+// drawDot blends a disc over dst, or the ellipse rx by ry that comes out
+// round on a globe. Coverage is a function of where the pixel is in the
+// world, so two tiles sharing a disc agree along their edge.
+func drawDot(dst *image.RGBA, cx, cy, rx, ry float64, c color.RGBA) {
 	b := dst.Bounds()
-	reach := r + 1
-	if cx+reach < 0 || cy+reach < 0 || cx-reach > float64(b.Dx()) || cy-reach > float64(b.Dy()) {
+	reachX, reachY := rx+1, ry+1
+	if cx+reachX < 0 || cy+reachY < 0 || cx-reachX > float64(b.Dx()) || cy-reachY > float64(b.Dy()) {
 		return
 	}
-	x0, x1 := max(0, int(math.Floor(cx-reach))), min(b.Dx()-1, int(math.Ceil(cx+reach)))
-	y0, y1 := max(0, int(math.Floor(cy-reach))), min(b.Dy()-1, int(math.Ceil(cy+reach)))
+	x0, x1 := max(0, int(math.Floor(cx-reachX))), min(b.Dx()-1, int(math.Ceil(cx+reachX)))
+	y0, y1 := max(0, int(math.Floor(cy-reachY))), min(b.Dy()-1, int(math.Ceil(cy+reachY)))
 	// A disc narrower than a pixel cannot cover one; scale by its area.
-	small := min(1, 4*r*r)
+	small := min(1, 4*rx*ry)
 	for y := y0; y <= y1; y++ {
 		for x := x0; x <= x1; x++ {
-			d := math.Hypot(float64(x)+0.5-cx, float64(y)+0.5-cy)
+			ex, ey := float64(x)+0.5-cx, float64(y)+0.5-cy
+			d := math.Hypot(ex, ey)
+			r := rx
+			if rx != ry && d > 0 {
+				// The ellipse's radius toward this pixel.
+				r = d / math.Hypot(ex/rx, ey/ry)
+			}
 			cov := max(0, min(1, r+0.5-d)) * small
 			if cov <= 0 {
 				continue
@@ -624,30 +745,36 @@ func (s *Source) Tile(ctx context.Context, id tile.ID) (image.Image, error) {
 	return s.render(ctx, s.zoom(id.Z), float64(id.X)*float64(ts), float64(id.Y)*float64(ts), ts, ts)
 }
 
-// TileData implements tile.DataSource: the tile as a PNG.
+// TileData implements tile.DataSource: the tile as a PNG, indexed when it
+// has 256 colors or fewer.
 func (s *Source) TileData(ctx context.Context, id tile.ID) ([]byte, error) {
 	img, err := s.Tile(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	var b bytes.Buffer
-	if err := png.Encode(&b, img); err != nil {
-		return nil, err
-	}
-	return b.Bytes(), nil
+	return tile.EncodePNG(img, png.DefaultCompression)
 }
 
 // Equirect draws the whole Earth in plain latitude and longitude, width by
 // height pixels, straight from the shapes, so the polar caps are drawn and
-// not stretched from the edge of a Mercator tile. Layers are those of
-// zoom 0.
+// not stretched from the edge of a Mercator tile. Layers are those of the
+// zoom whose world is as wide as the picture or the next narrower. With
+// sizes for a globe, strokes and points are widened east to west by one
+// over the cosine of their latitude, so they are round on the sphere.
 func (s *Source) Equirect(ctx context.Context, width, height int) (image.Image, error) {
 	if width < 1 || height < 1 || width > 1<<15 || height > 1<<15 {
 		return nil, fmt.Errorf("vectordraw: equirect %d by %d", width, height)
 	}
 	w, h := float64(width), float64(height)
-	p := s.prepare(0, w, func(ll lonLat) pt {
+	zoom := 0
+	for zoom < maxZoom && s.info.Size()<<uint(zoom+1) <= width {
+		zoom++
+	}
+	p := s.prepare(zoom, w, func(ll lonLat) pt {
 		return pt{(ll.lon + 180) / 360 * w, (90 - ll.lat) / 180 * h}
+	}, func(y float64) (float64, float64) {
+		lat := (0.5 - max(0, min(h, y))/h) * math.Pi
+		return min(maxStretch, 1/max(1e-9, math.Cos(lat))), 1
 	})
 	return s.render(ctx, p, 0, 0, width, height)
 }
