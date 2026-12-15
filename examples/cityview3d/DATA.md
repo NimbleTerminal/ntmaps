@@ -73,7 +73,10 @@ and `-dem` too:
   ECEF coordinates (`tileset.json`, a simplified OBB-massing `coarse.glb` root
   with `refine: "REPLACE"`, and quadrant `nw.glb` / `ne.glb` / `sw.glb` /
   `se.glb` leaf tiles), ready to stream in `tiles3dview -tileset DIR` or serve
-  from `ntcloud-geo`.
+  from `ntcloud-geo`. Heights are ellipsoidal, as 3D Tiles requires: the
+  ground's elevation plus the EGM96 geoid's height. Export again any tileset
+  made before that change, or `tiles3dview`'s DEM ground is off from it by
+  the local geoid height (about 48 m in Heidelberg).
 
 All three exports produce identical bytes on every run for the same source and
 preserve the OpenStreetMap attribution above; anything redistributing the files

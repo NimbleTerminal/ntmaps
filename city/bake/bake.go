@@ -19,6 +19,7 @@ import (
 	"testing/fstest"
 
 	"nimbleterminal.dev/ntmaps/city"
+	"nimbleterminal.dev/ntmaps/geoid"
 )
 
 // TilesetOptions configures OGC 3D Tiles 1.1 baking from a built city.Scene.
@@ -470,6 +471,11 @@ type tilesetDocJSON struct {
 //   - coarse.glb   (simplified OBB building massing prisms + arterial road ribbons)
 //   - nw.glb, ne.glb, sw.glb, se.glb (quadrant leaf tiles with full S3DB roofs,
 //     courtyards, width-scaled street/sidewalk/crosswalk ribbons, and tight boxes)
+//
+// Heights are ellipsoidal, as 3D Tiles requires: the scene's Datum, its
+// ground's elevation above mean sea level at its origin (0 for a flat
+// scene, which so stands at sea level), plus the EGM96 geoid's height
+// there. The root's transform and its region's heights both carry it.
 func Bake3DTiles(d city.Dataset, scene city.Scene, opts TilesetOptions) (fs.FS, error) {
 	if len(scene.Buildings) == 0 && len(scene.Roads) == 0 {
 		return nil, fmt.Errorf("bake: scene has no buildings or roads to bake")
@@ -479,11 +485,14 @@ func Bake3DTiles(d city.Dataset, scene city.Scene, opts TilesetOptions) (fs.FS, 
 	if originCoord == (city.Coordinate{}) && d.Bounds.Validate() == nil {
 		originCoord = d.Bounds.Center()
 	}
+	// The scene's datum is above mean sea level, the tileset's heights
+	// above the ellipsoid.
+	originHeight := scene.Datum + geoid.Height(originCoord.Lat, originCoord.Lon)
 	enu := city.ENU{
 		Origin: city.Geodetic{
 			Lat:    originCoord.Lat,
 			Lon:    originCoord.Lon,
-			Height: scene.Datum,
+			Height: originHeight,
 		},
 	}
 	transform := enu.Matrix()
@@ -602,8 +611,8 @@ func Bake3DTiles(d city.Dataset, scene city.Scene, opts TilesetOptions) (fs.FS, 
 		gb.South * deg2rad,
 		gb.East * deg2rad,
 		gb.North * deg2rad,
-		scene.Datum + minZ - 0.5,
-		scene.Datum + maxZ + 0.5,
+		originHeight + minZ - 0.5,
+		originHeight + maxZ + 0.5,
 	}
 
 	spanXY := max(120.0, max(scene.Max.X-scene.Min.X, scene.Max.Y-scene.Min.Y))

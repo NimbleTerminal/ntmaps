@@ -15,6 +15,7 @@ import (
 	"nimbleterminal.dev/ntmaps/city"
 	"nimbleterminal.dev/ntmaps/city/bake"
 	"nimbleterminal.dev/ntmaps/examples/internal/tiles3d"
+	"nimbleterminal.dev/ntmaps/geoid"
 	"nimbleterminal.dev/ntmaps/tile"
 )
 
@@ -299,7 +300,8 @@ func TestWrite3DTilesStreamsAndRefinesHeidelbergInNt3d(t *testing.T) {
 	}
 
 	// Verify tiles3dview's PlanGround + BuildGroundGeometry anchors DEM terrain
-	// at true georeferenced Heidelberg elevation (~199 m at center, not valley 110 m).
+	// at true georeferenced Heidelberg elevation (~199 m at center, not valley 110 m),
+	// above the ellipsoid as the export is: the DEM's height plus the geoid's.
 	box, hasBox := ts.Bounds()
 	plan := tiles3d.PlanGround(ts.Frame(), box, hasBox)
 	if !plan.ValidGeo {
@@ -330,7 +332,8 @@ func TestWrite3DTilesStreamsAndRefinesHeidelbergInNt3d(t *testing.T) {
 	if !ok {
 		t.Fatal("missing DEM sample at Heidelberg center")
 	}
-	if math.Abs(renderedGeo.Height-(wantSample-0.15)) > 0.25 {
-		t.Fatalf("Heidelberg 3D Tiles ground height = %.2f m, want %.2f m (sample %.2f m)", renderedGeo.Height, wantSample-0.15, wantSample)
+	sea := geoid.Height(plan.CenterLat, plan.CenterLon)
+	if want := wantSample + sea - 0.15; math.Abs(renderedGeo.Height-want) > 0.25 {
+		t.Fatalf("Heidelberg 3D Tiles ground height = %.2f m, want %.2f m (sample %.2f m, geoid %.2f m)", renderedGeo.Height, want, wantSample, sea)
 	}
 }

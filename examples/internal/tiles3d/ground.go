@@ -14,11 +14,17 @@ import (
 	"nimbleterminal.dev/ntmaps"
 	"nimbleterminal.dev/ntmaps/city"
 	"nimbleterminal.dev/ntmaps/examples/internal/demorun"
+	"nimbleterminal.dev/ntmaps/geoid"
 	"nimbleterminal.dev/ntmaps/tile"
 	"nimbleterminal.dev/ntmaps/tile/pmtiles"
 )
 
 const groundSurfaceBias = 0.15
+
+// MaxGroundExtent is the widest half-width, in metres, a ground plan has:
+// PlanGround fits no wider a ground around a root, and PlanGroundAt is
+// given no wider one.
+const MaxGroundExtent = 2500.0
 
 var groundSlateColor = color.RGBA{R: 44, G: 55, B: 64, A: 255}
 
@@ -57,11 +63,20 @@ type GroundPlan struct {
 	CenterY       float64
 	FootZ         float64
 	FootGeoHeight float64
-	CenterLat     float64
-	CenterLon     float64
-	Extent        float64 // half-width in ENU meters
-	Bounds        city.Bounds
-	ValidGeo      bool
+	// TopGeoHeight is the ellipsoidal height of the top of the tileset's
+	// root above the ground's centre: with FootGeoHeight, the heights the
+	// tileset spans there.
+	TopGeoHeight float64
+	CenterLat    float64
+	CenterLon    float64
+	Extent       float64 // half-width in ENU meters
+	Bounds       city.Bounds
+	ValidGeo     bool
+	// Ellipsoidal says the tileset's heights are above the WGS84
+	// ellipsoid, as a world-wide tileset's are: DEM terrain is drawn at its
+	// true height without asking the root's heights (see
+	// BuildGroundGeometry).
+	Ellipsoidal bool
 }
 
 // Origin returns the float64 ENU node origin for Scene.SetNodeOrigin.
@@ -72,21 +87,45 @@ func (p GroundPlan) Origin() [3]float64 {
 // PlanGround derives a georeferenced ground apron around a tileset's root OBB.
 func PlanGround(frame nt3dgeo.ENU, box nt3dmath.OBBd, hasBox bool) GroundPlan {
 	p := GroundPlan{Frame: frame, Extent: 300}
+	topZ := 0.0
 	if hasBox {
 		p.CenterX = box.Center.X
 		p.CenterY = box.Center.Y
 		p.FootZ = box.Center.Z
+		topZ = box.Center.Z
 		maxSpan := 160.0
 		for _, c := range box.Corners() {
 			p.FootZ = min(p.FootZ, c.Z)
+			topZ = max(topZ, c.Z)
 			maxSpan = max(maxSpan, math.Abs(c.X-p.CenterX), math.Abs(c.Y-p.CenterY))
 		}
-		p.Extent = max(250.0, min(2500.0, maxSpan*1.75))
+		p.Extent = max(250.0, min(MaxGroundExtent, maxSpan*1.75))
 	}
+	if top, err := frame.Geodetic(nt3dmath.Vec3d{X: p.CenterX, Y: p.CenterY, Z: topZ}); err == nil {
+		p.TopGeoHeight = top.Height
+	}
+	p.locate()
+	return p
+}
 
-	centerGeo, err := frame.Geodetic(nt3dmath.Vec3d{X: p.CenterX, Y: p.CenterY, Z: p.FootZ})
+// PlanGroundAt plans the ground as a square of half-width extent metres
+// (up to MaxGroundExtent) centred on frame's origin, for a tileset whose
+// root covers too much of the Earth to fit (tiles3dview -focus). The
+// tileset is taken to be at true,
+// ellipsoidal heights, and the ground with no DEM is at the origin's height.
+func PlanGroundAt(frame nt3dgeo.ENU, extent float64) GroundPlan {
+	p := GroundPlan{Frame: frame, Extent: extent, Ellipsoidal: true}
+	p.locate()
+	p.TopGeoHeight = p.FootGeoHeight
+	return p
+}
+
+// locate fills in where p's centre and square are on the Earth, from its
+// frame, centre, foot and extent.
+func (p *GroundPlan) locate() {
+	centerGeo, err := p.Frame.Geodetic(nt3dmath.Vec3d{X: p.CenterX, Y: p.CenterY, Z: p.FootZ})
 	if err != nil {
-		return p
+		return
 	}
 	p.CenterLat = centerGeo.Lat
 	p.CenterLon = centerGeo.Lon
@@ -100,9 +139,9 @@ func PlanGround(frame nt3dgeo.ENU, box nt3dmath.OBBd, hasBox bool) GroundPlan {
 		{p.Extent, p.Extent},
 		{-p.Extent, p.Extent},
 	} {
-		g, gErr := frame.Geodetic(nt3dmath.Vec3d{X: p.CenterX + off[0], Y: p.CenterY + off[1], Z: p.FootZ})
+		g, gErr := p.Frame.Geodetic(nt3dmath.Vec3d{X: p.CenterX + off[0], Y: p.CenterY + off[1], Z: p.FootZ})
 		if gErr != nil {
-			return p
+			return
 		}
 		minLat, maxLat = min(minLat, g.Lat), max(maxLat, g.Lat)
 		minLon, maxLon = min(minLon, g.Lon), max(maxLon, g.Lon)
@@ -112,7 +151,6 @@ func PlanGround(frame nt3dgeo.ENU, box nt3dmath.OBBd, hasBox bool) GroundPlan {
 		p.Bounds = b
 		p.ValidGeo = true
 	}
-	return p
 }
 
 // GroundDrape holds an nt3d texture and Web Mercator corner UVs aligned to GroundPlan.Bounds.
@@ -247,10 +285,30 @@ func BuildGroundGeometry(plan GroundPlan, dem *tile.DEMGrid, grid int, drape *Gr
 	if !ok {
 		datumMSL = 0
 	}
-	// Flat sea-level fixtures (such as SampleFS or scenes baked without a DEM,
-	// where FootGeoHeight sits near 0 while local terrain is >8 m higher) offset
-	// relative to FootGeoHeight; georeferenced DEM-baked tilesets use true MSL.
-	useTrueMSL := !(plan.FootGeoHeight <= 1.5 && (datumMSL-plan.FootGeoHeight) > 8.0)
+	// The DEM is above mean sea level and the frame above the WGS84
+	// ellipsoid: the geoid's height is the difference. The terrain is
+	// drawn at its true height (DEM plus geoid) or relative to
+	// FootGeoHeight, by the first of these that holds, all at the centre:
+	//  1. Ellipsoidal (-focus): true height.
+	//  2. The root's foot is at sea level (within 1.5 m) and the DEM's
+	//     ground more than 8 m above it, as for a scene exported with no
+	//     DEM: relative, so its buildings stand on the terrain.
+	//  3. The DEM's ground at its true height lies within the heights the
+	//     root spans (give or take 8 m): true height.
+	//  4. Otherwise the tileset is at heights of its own, as a fixture
+	//     standing on its own zero is (SampleFS): relative.
+	sea := geoid.Height(plan.CenterLat, plan.CenterLon)
+	trueDatum := datumMSL + sea
+	footMSL := plan.FootGeoHeight - sea
+	var useTrueMSL bool
+	switch {
+	case plan.Ellipsoidal:
+		useTrueMSL = true
+	case math.Abs(footMSL) <= 1.5 && datumMSL-footMSL > 8:
+		useTrueMSL = false
+	default:
+		useTrueMSL = trueDatum >= plan.FootGeoHeight-8 && trueDatum <= max(plan.TopGeoHeight, plan.FootGeoHeight)+8
+	}
 
 	origin := plan.Origin()
 	localPos := make([]nt3dmath.Vec3, total)
@@ -262,12 +320,17 @@ func BuildGroundGeometry(plan GroundPlan, dem *tile.DEMGrid, grid int, drape *Gr
 			g, err := plan.Frame.Geodetic(nt3dmath.Vec3d{X: plan.CenterX + dx, Y: plan.CenterY + dy, Z: plan.FootZ})
 			if err == nil {
 				targetH := plan.FootGeoHeight - groundSurfaceBias
-				if msl, sOK := dem.Sample(g.Lat, g.Lon); sOK {
-					if useTrueMSL {
-						targetH = msl - groundSurfaceBias
-					} else {
-						targetH = plan.FootGeoHeight + (msl - datumMSL) - groundSurfaceBias
+				msl, sOK := dem.Sample(g.Lat, g.Lon)
+				switch {
+				case useTrueMSL:
+					// Where the DEM has no value the ground is at
+					// sea level.
+					if !sOK {
+						msl = 0
 					}
+					targetH = msl + geoid.Height(g.Lat, g.Lon) - groundSurfaceBias
+				case sOK:
+					targetH = plan.FootGeoHeight + (msl - datumMSL) - groundSurfaceBias
 				}
 				enuPt := plan.Frame.Point(nt3dgeo.Geodetic{
 					Lat:    g.Lat,
