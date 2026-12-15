@@ -52,7 +52,13 @@ Supply the full credit for all inputs with `-attribution` on the first bake.
 ## 4. Resume or publish
 
 Rerun the bake to skip completed cells and rebuild those with changed roof
-sidecars. Use `-force` for changed extracts or elevation data. To change the
+sidecars. A cell baked with `-allow-missing` while one of its extract files
+did not exist is rebuilt once the file is there. Use `-force` for changed
+extracts or elevation data.
+
+`-bounds` ends at its east and north edges: a box that stops exactly on a
+cell boundary, which whole and half degrees often are, bakes nothing beyond
+it. To change the
 credit, include every affected cell in `-bounds` and pass `-force` and
 `-attribution` together. If that run fails, correct the error and repeat
 the same command before publishing. Completed cells may already carry the

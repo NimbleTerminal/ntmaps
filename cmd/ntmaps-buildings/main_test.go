@@ -1851,3 +1851,70 @@ func TestCheckingSidecarsLine(t *testing.T) {
 		t.Errorf("-force run:\n%s", stderr)
 	}
 }
+
+// A box that ends exactly on a cell boundary takes in the cells it reaches
+// into and none beyond its east or north edge.
+func TestCellsInEndsAtItsEastAndNorthEdges(t *testing.T) {
+	name := func(ts []worldtiles.Tile) []string {
+		var out []string
+		for _, c := range ts {
+			out = append(out, fmt.Sprintf("%d-%d-%d", c.Level, c.X, c.Y))
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		b    box
+		want []string
+	}{
+		// Longitude 0 and latitude 0 are cell boundaries.
+		{box{west: -1, south: -0.5, east: 0, north: 0}, []string{"8-127-127"}},
+		{box{west: 0, south: 0, east: 1, north: 0.5}, []string{"8-128-128"}},
+		// Across the boundary, both sides.
+		{box{west: -1, south: 0.1, east: 1, north: 0.5}, []string{"8-127-128", "8-128-128"}},
+		// Whole cells: 1.40625 degrees wide, 0.703125 tall.
+		{box{west: 0, south: 0, east: 2.8125, north: 0.703125}, []string{"8-128-128", "8-129-128"}},
+		// The world's own edges are no cell's boundary to fall beyond.
+		{box{west: 179, south: 89.5, east: 180, north: 90}, []string{"8-255-255"}},
+	} {
+		if got := name(cellsIn(tc.b)); !slices.Equal(got, tc.want) {
+			t.Errorf("%+v: cells %v, want %v", tc.b, got, tc.want)
+		}
+	}
+}
+
+// A cell baked with -allow-missing while an extract file was not there
+// names the file in its manifest, and is baked again, without -force, once
+// the file exists; until then it is skipped as any baked cell is.
+func TestCellBakedWithoutAFileIsBakedAgainWhenItArrives(t *testing.T) {
+	extract, out := t.TempDir(), t.TempDir()
+	// Only an empty corner is extracted yet: the cell is baked as if the
+	// rest were ocean.
+	writeFile(t, inRelease(extract, "c_-75_40.ndjson.gz"), gzipped(t, nil))
+	stdout, _ := mustBake(t, bakeArgs(extract, out, "-allow-missing")...)
+	ms := manifests(t, out)
+	if len(ms) != 1 || len(ms[0].Tiles) != 0 || len(ms[0].ExtractAbsent) != 3 || !slices.IsSorted(ms[0].ExtractAbsent) {
+		t.Fatalf("manifests %+v, want one empty cell naming the three absent files", ms)
+	}
+	wantContains(t, "report", stdout, "1 baked", "3 absent")
+	stdout, _ = mustBake(t, bakeArgs(extract, out, "-allow-missing")...)
+	wantContains(t, "report", stdout, "0 baked", "1 skipped")
+
+	// The file with the buildings arrives.
+	writeFile(t, inRelease(extract, "c_-74_41.ndjson.gz"), gzipped(t, fixtureRows(t)))
+	stdout, _ = mustBake(t, bakeArgs(extract, out, "-allow-missing")...)
+	ms = manifests(t, out)
+	if len(ms) != 1 || len(ms[0].Tiles) != fixtureTiles || len(ms[0].ExtractAbsent) != 2 {
+		t.Fatalf("after the file arrived: manifests %+v, want the cell baked with its buildings", ms)
+	}
+	wantContains(t, "report", stdout, "1 baked", "4 buildings in 5 tiles")
+	// Nothing new: skipped again.
+	stdout, _ = mustBake(t, bakeArgs(extract, out, "-allow-missing")...)
+	wantContains(t, "report", stdout, "0 baked", "1 skipped")
+
+	// A cell baked with every file there names none.
+	full := t.TempDir()
+	mustBake(t, bakeArgs(extractDir(t), full)...)
+	if ms := manifests(t, full); len(ms) != 1 || ms[0].ExtractAbsent != nil {
+		t.Errorf("a cell baked with all its files names %v as absent", ms[0].ExtractAbsent)
+	}
+}

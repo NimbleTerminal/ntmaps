@@ -190,14 +190,18 @@ func (t ManifestTile) GLBBytes(kind Kind) int {
 // when there were none. In JSON, Cell is {"level": 8, "x": …, "y": …};
 // Report keeps CellReport's Go field names.
 type Manifest struct {
-	Release     string         `json:"release"`
-	BakeVersion int            `json:"bake_version"`
-	Layout      Layout         `json:"layout"`
-	Attribution string         `json:"attribution"`
-	RoofsSHA256 string         `json:"roofs_sha256"`
-	Cell        Tile           `json:"cell"`
-	Tiles       []ManifestTile `json:"tiles"`
-	Report      CellReport     `json:"report"`
+	Release     string `json:"release"`
+	BakeVersion int    `json:"bake_version"`
+	Layout      Layout `json:"layout"`
+	Attribution string `json:"attribution"`
+	RoofsSHA256 string `json:"roofs_sha256"`
+	// ExtractAbsent names the extract files the cell reads that did not
+	// exist when it was baked and were taken to hold nothing, sorted. A
+	// generator bakes the cell again once one of them exists.
+	ExtractAbsent []string       `json:"extract_absent,omitempty"`
+	Cell          Tile           `json:"cell"`
+	Tiles         []ManifestTile `json:"tiles"`
+	Report        CellReport     `json:"report"`
 }
 
 // check reports a manifest whose layout is not one, whose cell is not a

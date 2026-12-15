@@ -185,6 +185,20 @@ func checkManifests(ms []worldtiles.Manifest, out, release string, bakeVersion i
 	return nil
 }
 
+// cellsIn is the level-8 cells with some of b inside them. The box ends at
+// its east and north edges: one that ends exactly on a cell boundary, as
+// whole and half degrees often do, takes in nothing of the cells beyond,
+// which worldtiles.TilesCovering counts as touched.
+func cellsIn(b box) []worldtiles.Tile {
+	var out []worldtiles.Tile
+	for _, c := range worldtiles.TilesCovering(worldtiles.BakeLevel, b.west, b.south, b.east, b.north) {
+		if c.West() < b.east && c.South() < b.north {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 // datasetLayout is the layout the dataset in out records: its manifests',
 // or, with none, its overview record's; "" for a dataset that records
 // none, a new one. Manifests of two layouts, which no run leaves, are an
@@ -277,7 +291,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	extractDir := filepath.Join(*extract, *release)
 	var cells []worldtiles.Tile
 	if !*tilesetOnly {
-		cells = worldtiles.TilesCovering(worldtiles.BakeLevel, bounds.west, bounds.south, bounds.east, bounds.north)
+		cells = cellsIn(bounds)
 		fmt.Fprintf(stdout, "needs       %s\n", extractNeeds(extractDir, cells))
 	}
 
@@ -374,7 +388,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	for _, m := range old {
 		done[m.Cell] = m
 	}
-	// A baked cell is skipped unless -force or its roof sidecars changed.
+	// A baked cell is skipped unless -force, its roof sidecars changed, or an
+	// extract file it was baked without has arrived.
 	if !*force {
 		check := 0
 		for _, cell := range cells {
@@ -390,11 +405,16 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	var todo []worldtiles.Tile
 	for _, cell := range cells {
 		if m, baked := done[cell]; baked && !*force {
-			if !b.roofsChanged(cell, m) {
+			switch {
+			case b.extractArrived(m):
+				// Baked with -allow-missing as if a file held nothing;
+				// the file is there now.
+			case b.roofsChanged(cell, m):
+				roofsChanged[cell] = true
+			default:
 				stats.skipped++
 				continue
 			}
-			roofsChanged[cell] = true
 		}
 		todo = append(todo, cell)
 	}
@@ -529,6 +549,21 @@ func (b *baker) roofsChanged(cell worldtiles.Tile, m worldtiles.Manifest) bool {
 	return sum != m.RoofsSHA256
 }
 
+// extractArrived reports whether an extract file that did not exist when
+// the cell of m was baked exists now.
+func (b *baker) extractArrived(m worldtiles.Manifest) bool {
+	for _, name := range m.ExtractAbsent {
+		// The names are the generator's own, but the manifest is a file.
+		if name != filepath.Base(name) {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(b.extract, name)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 // bakeAll bakes the cells on a pool of workers, sending each cell's result.
 // Once ctx ends no new cell is started; the channel closes when every
 // started cell has returned.
@@ -607,6 +642,7 @@ func (b *baker) bake(ctx context.Context, cell worldtiles.Tile) cellResult {
 		r.sources = buildingSources(cell, buildings, features)
 		r.orphans = orphanParts(cell, features)
 		m := worldtiles.Manifest{Release: b.release, BakeVersion: b.bakeVersion, Layout: b.layout(), Attribution: b.opts.Copyright, RoofsSHA256: roofsSum, Cell: cell, Report: rep}
+		m.ExtractAbsent = slices.Sorted(slices.Values(r.absent))
 		for _, t := range results {
 			m.Tiles = append(m.Tiles, t.ManifestTile())
 			r.tiles++
