@@ -40,14 +40,19 @@ func Description() string {
 	return "libwebp shared library of the machine that ran the bake (build with -tags nodynamic for the bundled one)"
 }
 
-// Encode writes img as lossy WebP at quality 1 to 100; 0 means
-// DefaultQuality. Transparency is kept.
+// Encode writes img as lossy WebP at quality 1 to 99, or losslessly at
+// 100; 0 means DefaultQuality. Transparency is kept, and a lossless tile
+// keeps the color under fully transparent pixels too.
 func Encode(img image.Image, quality int) ([]byte, error) {
 	if quality <= 0 {
 		quality = DefaultQuality
 	}
 	var b bytes.Buffer
-	if err := gwebp.Encode(&b, img, gwebp.Options{Quality: quality, Method: 4}); err != nil {
+	o := gwebp.Options{Quality: quality, Method: 4}
+	if quality >= 100 {
+		o = gwebp.Options{Lossless: true, Exact: true, Quality: 100, Method: 4}
+	}
+	if err := gwebp.Encode(&b, img, o); err != nil {
 		return nil, err
 	}
 	return b.Bytes(), nil

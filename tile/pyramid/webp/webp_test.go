@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	xwebp "golang.org/x/image/webp"
+
 	"nimbleterminal.dev/ntmaps/tile"
 	"nimbleterminal.dev/ntmaps/tile/pmtiles"
 	"nimbleterminal.dev/ntmaps/tile/pyramid"
@@ -91,5 +93,41 @@ func TestBakeWebP(t *testing.T) {
 	}
 	if out, err := Encode(image.NewRGBA(image.Rect(0, 0, 8, 8)), 0); err != nil || len(out) == 0 {
 		t.Errorf("default quality: %v", err)
+	}
+}
+
+func TestLosslessAtQuality100(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 32, 32))
+	for y := range 32 {
+		for x := range 32 {
+			img.SetNRGBA(x, y, color.NRGBA{uint8(8 * x), uint8(255 - 8*y), uint8(x ^ y), uint8(255 - 3*x)})
+		}
+	}
+	data, err := Encode(img, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data[12:16]) != "VP8L" {
+		t.Fatalf("chunk %q, want the lossless VP8L", data[12:16])
+	}
+	// Read it back with a decoder that returns RGB as stored. The one
+	// github.com/gen2brain/webp registers hands back YCbCr, which rounds.
+	back, err := xwebp.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for y := range 32 {
+		for x := range 32 {
+			if got := color.NRGBAModel.Convert(back.At(x, y)); got != img.NRGBAAt(x, y) {
+				t.Fatalf("pixel %d,%d: %v, want %v", x, y, got, img.NRGBAAt(x, y))
+			}
+		}
+	}
+	lossy, err := Encode(img, 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(lossy, data) {
+		t.Error("quality 60 gave the lossless bytes")
 	}
 }

@@ -22,7 +22,8 @@ type Encode struct {
 	// nimbleterminal.dev/ntmaps/tile/pyramid/webp.
 	Format string `json:"format"`
 	// Quality is the JPEG or WebP quality, 1 to 100. Zero means 85 for
-	// JPEG and 80 for WebP.
+	// JPEG and 80 for WebP. WebP at 100 is lossless. PNG has no quality:
+	// it is always exact, and indexed when a tile has 256 colors or fewer.
 	Quality int `json:"quality,omitempty"`
 	// Always re-encodes a tile that already is in Format. Without it such
 	// a tile is kept byte for byte, which avoids a second lossy pass.
@@ -125,12 +126,7 @@ func encodeJPEG(img image.Image, fill image.Image, quality int) ([]byte, error) 
 }
 
 func encodePNG(img image.Image, _ image.Image, _ int) ([]byte, error) {
-	var b bytes.Buffer
-	enc := png.Encoder{CompressionLevel: png.BestCompression}
-	if err := enc.Encode(&b, img); err != nil {
-		return nil, err
-	}
-	return b.Bytes(), nil
+	return tile.EncodePNG(img, png.BestCompression)
 }
 
 // apply returns the bytes to store for one fetched tile.
