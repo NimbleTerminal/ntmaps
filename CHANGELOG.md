@@ -1,6 +1,6 @@
 # `ntmaps` CHANGELOG
 
-## v0.7.0 (unreleased)
+## v0.7.0 (2026-12-15)
 
 Build an offline map from a tile service, a large image, or GeoJSON. Turn
 building footprints into a single 3D model or stream a city as 3D Tiles.
