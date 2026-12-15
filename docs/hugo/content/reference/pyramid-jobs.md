@@ -40,7 +40,7 @@ ntmaps-pyramid check file.provenance.json
 | `missing` | what to do about a tile no source has: `"error"` (default), `"overzoom"` or `"skip"` |
 | `encode` | the format to store tiles in |
 | `overview` | a whole-Earth picture to write beside the archive |
-| `output` | the output directory, when `-o` is not given |
+| `output` | the archive's file name, with no directory; the plan's name with `.pmtiles` when not given |
 | `fetch` | how hard to ask a server |
 
 ## `plan`
