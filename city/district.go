@@ -1,6 +1,7 @@
 package city
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"image/color"
@@ -114,7 +115,9 @@ type districtBuilding struct {
 	id          string
 	outer       []Vec3 // counterclockwise, on the tangent plane at height 0
 	holes       [][]Vec3
-	base, top   float64 // ellipsoidal heights
+	base, top   float64    // ellipsoidal heights
+	raised      bool       // base is above the ground: the block needs an underside
+	roof, wall  color.RGBA // the footprint's own colors, resolved against the district's
 	volume      float64
 	cellX       int
 	cellY       int
@@ -267,6 +270,15 @@ func BuildDistrict(footprints []Footprint, o DistrictOptions) (District, error) 
 			height = o.DefaultHeight
 			rep.DefaultHeights++
 		}
+		// A raised part starts MinHeight above the ground.
+		minHeight := fp.MinHeight
+		if math.IsNaN(minHeight) || minHeight < 0 {
+			minHeight = 0
+		}
+		if minHeight >= height {
+			issue(fp.ID, "the block starts at or above its roof")
+			continue
+		}
 		ground := fp.Ground
 		if !fp.HasGround || math.IsNaN(ground) || math.IsInf(ground, 0) {
 			ground = o.DefaultGround
@@ -292,8 +304,10 @@ func BuildDistrict(footprints []Footprint, o DistrictOptions) (District, error) 
 		}
 		b := &districtBuilding{
 			id: fp.ID, outer: outer, holes: holes,
-			base: ground + offset, top: ground + offset + height,
-			volume: max(area, 0) * height,
+			base: ground + offset + minHeight, top: ground + offset + height,
+			raised: minHeight > 0,
+			roof:   cmp.Or(fp.Roof, o.Roof), wall: cmp.Or(fp.Wall, o.Wall),
+			volume: max(area, 0) * (height - minHeight),
 			cellX:  int(math.Floor(cx / o.CellSize)),
 			cellY:  int(math.Floor(cy / o.CellSize)),
 			points: len(outer),
@@ -351,10 +365,23 @@ func BuildDistrict(footprints []Footprint, o DistrictOptions) (District, error) 
 		var rise []float32
 		up := Vec3{Z: 1}
 		for _, p := range poly {
-			m.Vertices = append(m.Vertices, Vertex{lift(p, b.top), up, o.Roof})
+			m.Vertices = append(m.Vertices, Vertex{lift(p, b.top), up, b.roof})
 			rise = append(rise, 1)
 		}
 		m.Indices = append(m.Indices, tris...)
+		if b.raised {
+			// A block above the ground is seen from below: the roof's
+			// triangles again at the base, turned over.
+			at := uint32(len(m.Vertices))
+			down := Vec3{Z: -1}
+			for _, p := range poly {
+				m.Vertices = append(m.Vertices, Vertex{lift(p, b.base), down, b.wall})
+				rise = append(rise, 0)
+			}
+			for i := 0; i+2 < len(tris); i += 3 {
+				m.Indices = append(m.Indices, at+tris[i], at+tris[i+2], at+tris[i+1])
+			}
+		}
 		used := 0
 		wall := func(r []Vec3) {
 			used += len(r)
@@ -368,8 +395,8 @@ func BuildDistrict(footprints []Footprint, o DistrictOptions) (District, error) 
 				n := Vec3{dy / l, -dx / l, 0}
 				at := uint32(len(m.Vertices))
 				m.Vertices = append(m.Vertices,
-					Vertex{lift(a, b.base), n, o.Wall}, Vertex{lift(c, b.base), n, o.Wall},
-					Vertex{lift(c, b.top), n, o.Wall}, Vertex{lift(a, b.top), n, o.Wall})
+					Vertex{lift(a, b.base), n, b.wall}, Vertex{lift(c, b.base), n, b.wall},
+					Vertex{lift(c, b.top), n, b.wall}, Vertex{lift(a, b.top), n, b.wall})
 				rise = append(rise, 0, 0, 1, 1)
 				m.Indices = append(m.Indices, at, at+1, at+2, at, at+2, at+3)
 			}

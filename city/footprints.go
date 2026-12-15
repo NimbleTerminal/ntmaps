@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image/color"
 	"io"
 	"math"
 	"strconv"
@@ -43,10 +44,19 @@ type Footprint struct {
 	Height    float64
 	HasHeight bool
 
+	// MinHeight is how far above the ground the block starts, in meters:
+	// a raised part of a building. Zero, negative or NaN means it stands
+	// on the ground. The readers here leave it zero.
+	MinHeight float64
+
 	// Ground is the ground's elevation at the building, in meters above
 	// the source's vertical datum, when HasGround.
 	Ground    float64
 	HasGround bool
+
+	// Roof and Wall color the building's upward faces and all its other
+	// faces. A zero value means the district's color.
+	Roof, Wall color.RGBA
 }
 
 // FootprintOptions says how to read footprints from GeoJSON. Nothing here

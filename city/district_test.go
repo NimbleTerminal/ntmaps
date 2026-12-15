@@ -2,6 +2,7 @@ package city
 
 import (
 	"fmt"
+	"image/color"
 	"math"
 	"strings"
 	"testing"
@@ -282,5 +283,151 @@ func TestSimplifyRing(t *testing.T) {
 	// However large the tolerance, a ring stays a ring.
 	if got := simplifyRing(r, 1000); len(got) < 3 {
 		t.Errorf("collapsed to %v", got)
+	}
+}
+
+// A raised part stands on its MinHeight above the ground, closed by an
+// underside; a part that starts at or above its roof is no building.
+func TestDistrictMinHeight(t *testing.T) {
+	origin := Geodetic{Lat: 40.7570, Lon: -73.9862}
+	build := func(fp Footprint) District {
+		t.Helper()
+		d, err := BuildDistrict([]Footprint{fp}, DistrictOptions{Origin: origin})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	box := func(minHeight float64) Footprint {
+		return Footprint{
+			ID: "raised", Outer: boxRing(40.7570, -73.9862, 20, 20, 0),
+			Height: 30, HasHeight: true, MinHeight: minHeight,
+			Ground: 5, HasGround: true,
+		}
+	}
+
+	d := build(box(20))
+	if d.Report.Built != 1 || d.Report.DroppedInvalid != 0 {
+		t.Fatalf("report %+v", d.Report)
+	}
+	m := d.Cells[0].Mesh
+	lo, hi := math.Inf(1), math.Inf(-1)
+	for _, v := range m.Vertices {
+		lo, hi = min(lo, v.Position.Z), max(hi, v.Position.Z)
+	}
+	if math.Abs(lo-25) > 0.01 || math.Abs(hi-35) > 0.01 {
+		t.Errorf("z runs %.3f..%.3f, want 25..35", lo, hi)
+	}
+	if math.Abs(d.Min.Z-25) > 0.01 || math.Abs(d.Max.Z-35) > 0.01 {
+		t.Errorf("district z runs %.3f..%.3f, want 25..35", d.Min.Z, d.Max.Z)
+	}
+	// Two triangles each for roof and underside, eight for the walls.
+	if d.Report.Triangles != 12 {
+		t.Errorf("%d triangles, want 12", d.Report.Triangles)
+	}
+	// The underside faces down: two triangles on the lowest plane whose
+	// geometric normal and stored normals point down.
+	under := 0
+	for i := 0; i+2 < len(m.Indices); i += 3 {
+		a, b, c := m.Vertices[m.Indices[i]], m.Vertices[m.Indices[i+1]], m.Vertices[m.Indices[i+2]]
+		if math.Abs(a.Position.Z-lo) > 0.01 || math.Abs(b.Position.Z-lo) > 0.01 || math.Abs(c.Position.Z-lo) > 0.01 {
+			continue
+		}
+		u := Vec3{b.Position.X - a.Position.X, b.Position.Y - a.Position.Y, b.Position.Z - a.Position.Z}
+		w := Vec3{c.Position.X - a.Position.X, c.Position.Y - a.Position.Y, c.Position.Z - a.Position.Z}
+		if nz := u.X*w.Y - u.Y*w.X; nz < 0 && a.Normal.Z < 0 {
+			under++
+		}
+	}
+	if under != 2 {
+		t.Errorf("%d downward triangles on the underside, want 2", under)
+	}
+	// Rise: the underside is at the base, the roof at the top.
+	for i, v := range m.Vertices {
+		if (math.Abs(v.Position.Z-lo) < 0.01) != (d.Cells[0].Rise[i] == 0) {
+			t.Errorf("vertex %d at z %.2f has rise %v", i, v.Position.Z, d.Cells[0].Rise[i])
+		}
+	}
+
+	// On the ground, no underside: the block is as before.
+	if d := build(box(0)); d.Report.Triangles != 10 || math.Abs(d.Min.Z-5) > 0.01 {
+		t.Errorf("grounded block: %d triangles, z from %.3f", d.Report.Triangles, d.Min.Z)
+	}
+	// Negative and NaN mean on the ground.
+	for _, mh := range []float64{-4, math.NaN()} {
+		if d := build(box(mh)); d.Report.Triangles != 10 || math.Abs(d.Min.Z-5) > 0.01 {
+			t.Errorf("MinHeight %v: %d triangles, z from %.3f", mh, d.Report.Triangles, d.Min.Z)
+		}
+	}
+	// At or above the roof, or with the default height: invalid.
+	for _, mh := range []float64{30, 31, math.Inf(1)} {
+		d := build(box(mh))
+		if d.Report.DroppedInvalid != 1 || d.Report.Built != 0 || len(d.Cells) != 0 {
+			t.Errorf("MinHeight %v: report %+v", mh, d.Report)
+		}
+	}
+	fp := box(12)
+	fp.HasHeight = false // DefaultHeight is 10
+	if d := build(fp); d.Report.DroppedInvalid != 1 || d.Report.Built != 0 {
+		t.Errorf("MinHeight over the default height: report %+v", d.Report)
+	}
+}
+
+// A footprint's own roof and wall colors replace the district's for that
+// building alone: upward faces take the roof, every other face the wall.
+func TestDistrictFootprintColors(t *testing.T) {
+	origin := Geodetic{Lat: 40.7570, Lon: -73.9862}
+	roof, wall := color.RGBA{10, 20, 30, 255}, color.RGBA{40, 50, 60, 255}
+	defRoof, defWall := color.RGBA{1, 2, 3, 255}, color.RGBA{4, 5, 6, 255}
+	// The raised block has an underside, which is a wall-colored face.
+	west := Footprint{
+		ID: "colored", Outer: boxRing(40.7570, -73.9862, 20, 20, 0),
+		Height: 30, HasHeight: true, MinHeight: 10, Roof: roof, Wall: wall,
+	}
+	east := Footprint{
+		ID: "plain", Outer: boxRing(40.7570, -73.9862+0.001, 20, 20, 0),
+		Height: 30, HasHeight: true, MinHeight: 10,
+	}
+	d, err := BuildDistrict([]Footprint{west, east}, DistrictOptions{Origin: origin, Roof: defRoof, Wall: defWall})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Report.Built != 2 || len(d.Cells) != 1 {
+		t.Fatalf("report %+v, %d cells", d.Report, len(d.Cells))
+	}
+	m := d.Cells[0].Mesh
+	// The two boxes are about 85 m apart in x: split halfway.
+	lo, hi := math.Inf(1), math.Inf(-1)
+	for _, v := range m.Vertices {
+		lo, hi = min(lo, v.Position.X), max(hi, v.Position.X)
+	}
+	mid := (lo + hi) / 2
+	var roofs, walls [2]int
+	for i, v := range m.Vertices {
+		b := 0
+		if v.Position.X > mid {
+			b = 1
+		}
+		wantRoof, wantWall := roof, wall
+		if b == 1 {
+			wantRoof, wantWall = defRoof, defWall
+		}
+		if v.Normal.Z > 0.5 {
+			roofs[b]++
+			if v.Color != wantRoof {
+				t.Errorf("vertex %d of building %d: roof color %v, want %v", i, b, v.Color, wantRoof)
+			}
+		} else {
+			walls[b]++
+			if v.Color != wantWall {
+				t.Errorf("vertex %d of building %d: wall color %v, want %v", i, b, v.Color, wantWall)
+			}
+		}
+	}
+	// Four roof corners; sixteen wall corners and four underside ones.
+	for b := range roofs {
+		if roofs[b] != 4 || walls[b] != 20 {
+			t.Errorf("building %d: %d roof and %d wall vertices, want 4 and 20", b, roofs[b], walls[b])
+		}
 	}
 }
