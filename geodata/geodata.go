@@ -162,8 +162,24 @@ func (b *builder) feature(f Feature) error {
 	return nil
 }
 
+// edgeSlack is how far past the edge of the world, in degrees, a position
+// may be and still be taken as on it: about ten meters. Published files
+// carry such positions (-180.000015), left by rounding where shapes were
+// cut at the date line or a pole.
+const edgeSlack = 1e-4
+
 // point checks a position and counts it into the bounds.
 func (b *builder) point(lat, lng float64) (ntmaps.Point, error) {
+	if lat < -90 && lat >= -90-edgeSlack {
+		lat = -90
+	} else if lat > 90 && lat <= 90+edgeSlack {
+		lat = 90
+	}
+	if lng < -180 && lng >= -180-edgeSlack {
+		lng = -180
+	} else if lng > 180 && lng <= 180+edgeSlack {
+		lng = 180
+	}
 	if math.IsNaN(lat) || math.IsNaN(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180 {
 		return ntmaps.Point{}, fmt.Errorf("geodata: position %g, %g is not a latitude and longitude", lat, lng)
 	}

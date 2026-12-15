@@ -95,6 +95,24 @@ func TestBareGeometryAndAntimeridian(t *testing.T) {
 	}
 }
 
+// Published files carry positions a hair past the edge of the world,
+// left by rounding where shapes were cut there. They are on the edge.
+func TestPositionsJustPastTheEdge(t *testing.T) {
+	d, err := Read(strings.NewReader(`{"type":"LineString","coordinates":[[-180.000015,-90.00005],[180.00009,90.00001]]}`), Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := d.Features[0].Lines[0]
+	if line[0] != (ntmaps.Point{Lat: -90, Lng: -180}) || line[1] != (ntmaps.Point{Lat: 90, Lng: 180}) {
+		t.Errorf("%v, want the corners of the world", line)
+	}
+	for _, bad := range []string{"[-180.001,0]", "[180.001,0]", "[0,90.001]", "[0,-90.001]"} {
+		if _, err := Read(strings.NewReader(`{"type":"Point","coordinates":`+bad+`}`), Limits{}); err == nil {
+			t.Errorf("%s was accepted", bad)
+		}
+	}
+}
+
 func TestLimits(t *testing.T) {
 	gpx := `<gpx><wpt lat="1" lon="2"/><wpt lat="3" lon="4"/><wpt lat="5" lon="6"/></gpx>`
 	for _, c := range []struct {
