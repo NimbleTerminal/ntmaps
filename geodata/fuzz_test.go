@@ -58,6 +58,8 @@ func FuzzGPX(f *testing.F) {
 	f.Add([]byte(`<gpx><rte><rtept lat="0" lon="0"/><rtept lat="0" lon="179"/><rtept lat="0" lon="-179"/></rte></gpx>`))
 	f.Add([]byte("\ufeff<gpx xmlns=\"http://www.topografix.com/GPX/1/1\"><wpt lat=\" 5 \" lon=\"-5\"/></gpx>"))
 	f.Add([]byte(`0<gpx><trk><trkseg><trkpt lat="0" lon="0"/></trkseg></trk></gpx>`)) // one fix; text before the root
+	f.Add([]byte(`<gpx><trkseg><trkpt lat="1" lon="2"/></trkseg></gpx>`))             // crash #32: orphan segment
+	f.Add([]byte(`<gpx><extensions><rte><rtept lat="1" lon="2"/></rte></extensions></gpx>`))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		d, err := ReadGPX(bytes.NewReader(data), fuzzLimits)
 		if err == nil {

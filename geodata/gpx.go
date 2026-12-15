@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -29,11 +30,10 @@ func ReadGPX(r io.Reader, l Limits) (Data, error) {
 		seg   []ntmaps.Point
 		root  bool
 	)
-	parent := func() string {
-		if len(stack) < 2 {
-			return ""
-		}
-		return stack[len(stack)-2]
+	// Match the full path below <gpx>. An orphan segment or an extension
+	// with GPX element names must never count points or replace a feature.
+	at := func(path ...string) bool {
+		return slices.Equal(stack[1:], path)
 	}
 	for {
 		tok, err := dec.Token()
@@ -57,23 +57,23 @@ func ReadGPX(r io.Reader, l Limits) (Data, error) {
 				continue
 			}
 			switch {
-			case t.Name.Local == "wpt" && parent() == "gpx":
+			case at("wpt"):
 				p, err := b.attrPoint(t)
 				if err != nil {
 					return Data{}, err
 				}
 				cur = &Feature{Places: []ntmaps.Point{p}}
-			case (t.Name.Local == "rte" || t.Name.Local == "trk") && parent() == "gpx":
+			case at("rte"), at("trk"):
 				cur = &Feature{}
-			case t.Name.Local == "trkseg" && parent() == "trk":
+			case at("trk", "trkseg"):
 				seg = nil
-			case (t.Name.Local == "rtept" && parent() == "rte") || (t.Name.Local == "trkpt" && parent() == "trkseg"):
+			case at("rte", "rtept"), at("trk", "trkseg", "trkpt"):
 				p, err := b.attrPoint(t)
 				if err != nil {
 					return Data{}, err
 				}
 				seg = append(seg, p)
-			case t.Name.Local == "name" && cur != nil && (parent() == "wpt" || parent() == "rte" || parent() == "trk"):
+			case at("wpt", "name"), at("rte", "name"), at("trk", "name"):
 				var s string
 				if err := dec.DecodeElement(&s, &t); err != nil {
 					return Data{}, fmt.Errorf("geodata: GPX: %w", err)
@@ -85,27 +85,19 @@ func ReadGPX(r io.Reader, l Limits) (Data, error) {
 			if len(stack) == 0 {
 				return Data{}, errors.New("geodata: GPX: unbalanced elements")
 			}
-			name := t.Name.Local
-			from := parent()
-			stack = stack[:len(stack)-1]
-			switch {
-			case name == "trkseg" && from == "trk" && cur != nil:
+			if at("trk", "trkseg") || at("rte") {
 				if len(seg) > 0 {
 					cur.Lines = append(cur.Lines, seg)
 				}
 				seg = nil
-			case name == "rte" && from == "gpx" && cur != nil:
-				if len(seg) > 0 {
-					cur.Lines = append(cur.Lines, seg)
-				}
-				seg = nil
-				fallthrough
-			case (name == "wpt" || name == "trk") && from == "gpx" && cur != nil:
+			}
+			if at("wpt") || at("trk") || at("rte") {
 				if err := b.feature(*cur); err != nil {
 					return Data{}, err
 				}
 				cur = nil
 			}
+			stack = stack[:len(stack)-1]
 		}
 	}
 	if !root {
