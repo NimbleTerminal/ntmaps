@@ -22,7 +22,7 @@ task fuzz-smoke   # every fuzz target for ten seconds
 | Where | What |
 | --- | --- |
 | the root module, `nimbleterminal.dev/ntmaps` | the widget and the `tile`, `geodata`, `geocode`, `city` and `georef` packages |
-| `cmd/` | `ntmaps-pyramid`, `ntmaps-district`, `ntmaps-georef` |
+| `cmd/` | `ntmaps-pyramid`, `ntmaps-district`, [`ntmaps-buildings`](../../howto/world-buildings/), `ntmaps-georef` |
 | `examples/` | a separate module for the demos, which owns the 3D and GPU dependencies |
 | `recipes/` | ready-made jobs for the commands |
 | `web/` | the browser gallery |

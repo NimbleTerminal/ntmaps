@@ -76,17 +76,19 @@ The [**guide**](https://nimbleterminal.github.io/ntmaps/docs/) covers each of th
 
 ## Tools and how-tos
 
-Three commands bake data for offline use. Each how-to is a recipe for one job.
+Four commands prepare data for offline use. Each how-to is a recipe for one job.
 
 | Command | Does | How-to |
 | --- | --- | --- |
 | `ntmaps-pyramid` | bakes a PMTiles archive and a whole-Earth picture from a tile service, a large picture or styled vector data, with a provenance file checked offline | [Bake an offline tile archive](https://nimbleterminal.github.io/ntmaps/docs/howto/offline-archive/), [Turn a large picture into tiles](https://nimbleterminal.github.io/ntmaps/docs/howto/picture-to-tiles/), [Draw your own vector data](https://nimbleterminal.github.io/ntmaps/docs/howto/vector-data/) |
 | `ntmaps-district` | turns building footprints into one glb of blocks for a fly-over | [Bake a district of buildings](https://nimbleterminal.github.io/ntmaps/docs/howto/district/) |
+| `ntmaps-buildings` | bakes Overture buildings into 3D Tiles with meshes up close and Gaussian splats at a distance | [Bake world building tiles](https://nimbleterminal.github.io/ntmaps/docs/howto/world-buildings/) |
 | `ntmaps-georef` | fits the transform that places a 3D capture on the Earth | [Georeference a 3D capture](https://nimbleterminal.github.io/ntmaps/docs/howto/georeference/) |
 
 ```sh
 go install -tags nodynamic nimbleterminal.dev/ntmaps/cmd/ntmaps-pyramid@latest
 go install nimbleterminal.dev/ntmaps/cmd/ntmaps-district@latest
+go install nimbleterminal.dev/ntmaps/cmd/ntmaps-buildings@latest
 go install nimbleterminal.dev/ntmaps/cmd/ntmaps-georef@latest
 ```
 

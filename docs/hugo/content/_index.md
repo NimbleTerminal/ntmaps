@@ -29,6 +29,7 @@ mv.SetLatLng(40.6892, -74.0445, 13) // Statue of Liberty
 - **Static images.** One call composes a map picture with no terminal, for scripts, reports and tests.
 - **Offline bakes.** `ntmaps-pyramid` bakes a tile archive and a whole-Earth picture from a tile service, a large picture or styled vector data, with a provenance file that is checked offline.
 - **Buildings and captures.** `ntmaps-district` turns building footprints into one glb, and `ntmaps-georef` places a 3D capture on the Earth.
+- **World building tiles.** [Bake Overture buildings](howto/world-buildings/) with `ntmaps-buildings` and explore them at different distances in `tiles3dview`.
 
 ## Where to look
 
