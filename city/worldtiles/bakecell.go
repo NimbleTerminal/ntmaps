@@ -171,7 +171,9 @@ func (t Tile) Polar() bool {
 // instead of the defaults (CellReport.FallbackRoof). The mesh, the
 // splats and the colours read one height per footprint, by the mesher's
 // rules, so a footprint the mesher does not build (a block starting at or
-// above its top) has no splats either. A cell that reaches beyond 85
+// above its top, or an outline that is open or crosses itself) has no
+// splats either, and an outline of over 512 points is simplified for the
+// mesh. A cell that reaches beyond 85
 // degrees latitude is not baked: it returns no tiles and SkippedPolar. A
 // building level outside MinMeshLevel to LeafLevel, an error from
 // o.Ground, or ctx ending (checked between level-12 areas and between

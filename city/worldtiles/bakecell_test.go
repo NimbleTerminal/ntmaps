@@ -1381,3 +1381,59 @@ func TestBakeCellLeavesFootprints(t *testing.T) {
 		t.Errorf("BakeCell changed the caller's buildings:\n%+v\nwant\n%+v", all, before)
 	}
 }
+
+// An outline the mesher refuses, one that crosses itself, is drawn at no
+// level, as a block it does not build is: it had splats from afar and
+// nothing up close. An outline of more points than the mesher takes is
+// simplified and built.
+func TestBakeCellOutlinesTheMesherRefusesOrSimplifies(t *testing.T) {
+	buildings, cell := fixtureBuildings(t)
+	a := buildings[0]
+	lat, lon := a.Lat+0.0002, a.Lon+0.0002
+	if TileAt(LeafLevel, lat, lon) != TileAt(LeafLevel, a.Lat, a.Lon) {
+		t.Fatal("the new buildings are not in a's leaf tile")
+	}
+	const side = 0.0001
+	crossed := Building{ID: "crossed", Lat: lat, Lon: lon, Level: 13, Footprints: []city.Footprint{{
+		ID:     "crossed",
+		Outer:  []city.Coordinate{{Lat: lat, Lon: lon}, {Lat: lat + side, Lon: lon + side}, {Lat: lat + side, Lon: lon}, {Lat: lat, Lon: lon + side}, {Lat: lat, Lon: lon}},
+		Height: 10, HasHeight: true,
+	}}}
+	o := BakeOptions{Layout: Split}
+	want, wantRep := mustBake(t, cell, buildings, o)
+	got, rep := mustBake(t, cell, append(slices.Clone(buildings), crossed), o)
+	if !slices.Equal(tileNames(got), tileNames(want)) {
+		t.Fatalf("tiles %v, want %v", tileNames(got), tileNames(want))
+	}
+	for i, r := range got {
+		if same := bytes.Equal(r.MeshGLB, want[i].MeshGLB) && bytes.Equal(r.SplatGLB, want[i].SplatGLB); r.Splats != want[i].Splats || !same {
+			t.Errorf("tile %s: %d splats, glbs equal %v; want the same %d splats and glbs as without the crossed outline",
+				tileName(r.Tile), r.Splats, same, want[i].Splats)
+		}
+	}
+	if rep.Footprints != wantRep.Footprints+1 || rep.DroppedInvalid != 1 || rep.Splats != wantRep.Splats {
+		t.Errorf("report %+v; want one more footprint, dropped, and the same %d splats", rep, wantRep.Splats)
+	}
+
+	// 600 points round a circle of about 100 m, as a stadium is traced.
+	var ring []city.Coordinate
+	for i := range 600 {
+		ang := 2 * math.Pi * float64(i) / 600
+		ring = append(ring, city.Coordinate{Lat: lat + 10*side*math.Sin(ang), Lon: lon + 10*side*math.Cos(ang)})
+	}
+	ring = append(ring, ring[0])
+	round := Building{ID: "round", Lat: lat, Lon: lon, Level: 13, Footprints: []city.Footprint{{ID: "round", Outer: ring, Height: 10, HasHeight: true}}}
+	got, rep = mustBake(t, cell, append(slices.Clone(buildings), round), o)
+	if rep.DroppedInvalid != 0 || rep.Footprints != wantRep.Footprints+1 {
+		t.Errorf("a long outline: report %+v; want one more footprint and none dropped", rep)
+	}
+	leaf := TileAt(LeafLevel, lat, lon)
+	if r, w := resultAt(t, got, leaf), resultAt(t, want, leaf); len(r.MeshGLB) <= len(w.MeshGLB) {
+		t.Errorf("the leaf's mesh is %d bytes with the long outline and %d without: it was not built", len(r.MeshGLB), len(w.MeshGLB))
+	}
+	// From afar it is in its merged square, which is not the square it
+	// was without it.
+	if r, w := resultAt(t, got, cell), resultAt(t, want, cell); bytes.Equal(r.SplatGLB, w.SplatGLB) {
+		t.Error("the cell's splats are the same with the long outline as without: it is not drawn from afar")
+	}
+}

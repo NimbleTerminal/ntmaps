@@ -75,6 +75,10 @@ type DistrictReport struct {
 	Tolerance      float64 `json:"simplify_tolerance_m"`
 	SimplifiedAway int     `json:"outline_points_simplified_away"`
 
+	// LongOutlines counts outlines of over 512 points, which were
+	// simplified to fit the mesher whatever the budget.
+	LongOutlines int `json:"long_outlines_simplified"`
+
 	// DroppedForBudget counts buildings left out to meet the budget, the
 	// smallest by volume first; LargestDropped is the volume in cubic
 	// meters of the biggest of them.
@@ -147,8 +151,16 @@ func ringArea(r []Vec3) float64 {
 // from the line between their kept neighbors (Douglas-Peucker, anchored at
 // the first point and the point farthest from it).
 func simplifyRing(r []Vec3, tol float64) []Vec3 {
+	s, _ := simplifyRingWithin(r, tol, nil)
+	return s
+}
+
+// simplifyRingWithin is simplifyRing that stops, with ok false, once it
+// has measured *work points, and takes what it measured off *work. A ring
+// drawn to defeat it costs the square of its length; nil is no limit.
+func simplifyRingWithin(r []Vec3, tol float64, work *int) (out []Vec3, ok bool) {
 	if tol <= 0 || len(r) <= 4 {
-		return r
+		return r, true
 	}
 	far, best := 0, -1.0
 	for i, p := range r {
@@ -157,7 +169,7 @@ func simplifyRing(r []Vec3, tol float64) []Vec3 {
 		}
 	}
 	if far == 0 {
-		return r
+		return r, true
 	}
 	keep := make([]bool, len(r)+1)
 	keep[0], keep[far], keep[len(r)] = true, true, true
@@ -166,6 +178,11 @@ func simplifyRing(r []Vec3, tol float64) []Vec3 {
 	for len(stack) > 0 {
 		a, b := stack[len(stack)-1][0], stack[len(stack)-1][1]
 		stack = stack[:len(stack)-1]
+		if work != nil {
+			if *work -= b - a; *work < 0 {
+				return nil, false
+			}
+		}
 		pa, pb := at(a), at(b)
 		dx, dy := pb.X-pa.X, pb.Y-pa.Y
 		l := math.Hypot(dx, dy)
@@ -185,16 +202,89 @@ func simplifyRing(r []Vec3, tol float64) []Vec3 {
 			stack = append(stack, [2]int{a, wi}, [2]int{wi, b})
 		}
 	}
-	out := make([]Vec3, 0, len(r))
+	out = make([]Vec3, 0, len(r))
 	for i := range r {
 		if keep[i] {
 			out = append(out, r[i])
 		}
 	}
 	if len(out) < 3 {
-		return r
+		return r, true
 	}
-	return out
+	return out, true
+}
+
+// longRingWork is how many points districtOuter measures in simplifying
+// one outline before it gives the outline up: a few tenths of a second,
+// and several times what a sawtooth of the longest outline taken needs.
+const longRingWork = 1 << 27
+
+// maxLongRingPoints is the longest outline BuildDistrict simplifies to fit
+// the mesher. One longer is not a building's.
+const maxLongRingPoints = 1 << 16
+
+// districtOuter is a footprint's outline in the plane, ready to mesh. An
+// outline of over maxRingPoints points, as a stadium's or one traced from
+// a laser survey can be, is simplified until it fits, by the least of a
+// rising run of tolerances that leaves a ring the mesher takes; long says
+// that it was.
+func districtOuter(points []Coordinate, p Projection) (ring []Vec3, long bool, err error) {
+	if len(points) <= maxRingPoints {
+		ring, err = footprint(points, p)
+		return ring, false, err
+	}
+	if points[0] != points[len(points)-1] {
+		return nil, false, fmt.Errorf("unsupported open/oversized ring")
+	}
+	if len(points) > maxLongRingPoints {
+		return nil, false, fmt.Errorf("an outline of %d points (the most taken is %d)", len(points), maxLongRingPoints)
+	}
+	r, err := projectRing(points, p)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(r) < maxRingPoints {
+		// Repeated points made it long.
+		ring, err = cleanRing(r)
+		return ring, false, err
+	}
+	work := longRingWork
+	for _, tol := range []float64{0.1, 0.25, 0.5, 1, 2, 4, 8, 16, 32} {
+		s, ok := simplifyRingWithin(r, tol, &work)
+		if !ok {
+			return nil, false, fmt.Errorf("an outline of %d points is too jagged to simplify to under %d", len(points), maxRingPoints)
+		}
+		if len(s) >= maxRingPoints {
+			continue
+		}
+		// Simplifying can make an outline cross itself; the next
+		// tolerance may not.
+		if ring, err = cleanRing(slices.Clone(s)); err == nil {
+			return ring, true, nil
+		}
+	}
+	if err == nil {
+		err = errors.New("still too long at a tolerance of 32 m")
+	}
+	return nil, false, fmt.Errorf("an outline of %d points could not be simplified to under %d: %w", len(points), maxRingPoints, err)
+}
+
+// CheckOutline says why BuildDistrict would leave out a footprint with
+// this outline, or nil when it would build it: an open ring, one with a
+// coordinate out of range, with no area, or that crosses itself, or one
+// too long to simplify. Whatever draws a footprint by other means than
+// BuildDistrict's mesh can ask it, so that the two agree on what is there.
+// The outline is measured in the tangent plane at origin, as BuildDistrict
+// measures it at its own.
+func CheckOutline(outer []Coordinate, origin Coordinate) error {
+	if !origin.Valid() {
+		return errors.New("invalid origin")
+	}
+	if len(outer) == 0 {
+		return errors.New("unsupported open/oversized ring")
+	}
+	_, _, err := districtOuter(outer, Projection{Origin: origin})
+	return err
 }
 
 // BuildDistrict extrudes footprints into flat-roofed blocks in the local
@@ -245,10 +335,17 @@ func BuildDistrict(footprints []Footprint, o DistrictOptions) (District, error) 
 
 	var blds []*districtBuilding
 	for _, fp := range footprints {
-		outer, err := footprint(fp.Outer, plane)
+		if len(fp.Outer) == 0 {
+			issue(fp.ID, "unsupported open/oversized ring")
+			continue
+		}
+		outer, long, err := districtOuter(fp.Outer, plane)
 		if err != nil {
 			issue(fp.ID, err.Error())
 			continue
+		}
+		if long {
+			rep.LongOutlines++
 		}
 		holes, err := validateHoles(outer, fp.Holes, plane)
 		if err != nil {

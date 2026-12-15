@@ -234,7 +234,11 @@ quantization.
 A tile is in the subtrees with content when it has a glb, which is every
 tile with something to draw. A tile whose buildings the mesher could not
 build (footprints with no usable outline) is there with no content, and
-replaces its parent with nothing.
+replaces its parent with nothing. Such a footprint, one whose outline is
+open or crosses itself, has no splats at the levels above either, so it is
+left out at every distance and counted in the report, never drawn from
+afar and gone up close. An outline of more than 512 points is simplified
+for the mesh, by 0.1 m or as much more as it takes to fit.
 
 #### Split (`-layout split`), for CesiumJS
 

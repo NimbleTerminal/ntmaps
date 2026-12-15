@@ -136,14 +136,21 @@ type footprintBox struct {
 
 // boxOf measures a footprint by the mesher's height rules: no usable
 // height is DefaultHeight (footprintHeight), a min height that is negative
-// or not a number is 0. ok is false for a block the mesher does not build,
-// one starting at or above its top, and for an outline with no area.
+// or not a number is 0. ok is false for a block the mesher does not build:
+// one starting at or above its top, or with an outline it refuses
+// (city.CheckOutline: open, crossing itself, with no area).
 func boxOf(enu city.ENU, fp city.Footprint) (b footprintBox, ok bool) {
 	top := footprintHeight(fp)
 	if b.low = fp.MinHeight; math.IsNaN(b.low) || b.low < 0 {
 		b.low = 0
 	}
 	if b.low >= top {
+		return b, false
+	}
+	// An outline the mesher refuses has no splats either: a building
+	// drawn from afar and gone up close would be worse than one left out
+	// at every distance, where the report counts it.
+	if city.CheckOutline(fp.Outer, city.Coordinate{Lat: enu.Origin.Lat, Lon: enu.Origin.Lon}) != nil {
 		return b, false
 	}
 	if b.block = top - b.low; !(b.block >= splatMinBlock) {

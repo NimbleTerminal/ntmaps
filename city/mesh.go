@@ -372,10 +372,26 @@ func contains(r []Vec3, p Vec3) bool {
 	}
 	return in
 }
+
+// maxRingPoints is the most points of a ring the mesher takes: checking a
+// ring against itself costs the square of its length and triangulating it
+// more.
+const maxRingPoints = 512
+
 func footprint(points []Coordinate, p Projection) ([]Vec3, error) {
-	if len(points) < 4 || len(points) > 512 || points[0] != points[len(points)-1] {
+	if len(points) < 4 || len(points) > maxRingPoints || points[0] != points[len(points)-1] {
 		return nil, fmt.Errorf("unsupported open/oversized ring")
 	}
+	r, err := projectRing(points, p)
+	if err != nil {
+		return nil, err
+	}
+	return cleanRing(r)
+}
+
+// projectRing is a closed ring of coordinates in the plane, without its
+// closing point or a point repeated in a row.
+func projectRing(points []Coordinate, p Projection) ([]Vec3, error) {
 	r := make([]Vec3, 0, len(points)-1)
 	for _, c := range points[:len(points)-1] {
 		if !c.Valid() {
@@ -390,6 +406,13 @@ func footprint(points []Coordinate, p Projection) ([]Vec3, error) {
 	if len(r) > 1 && r[0] == r[len(r)-1] {
 		r = r[:len(r)-1]
 	}
+	return r, nil
+}
+
+// cleanRing drops the points of r that lie on the line between their
+// neighbors, refuses a ring with no area or one that crosses itself, and
+// returns it counterclockwise.
+func cleanRing(r []Vec3) ([]Vec3, error) {
 	for changed := true; changed && len(r) > 3; {
 		changed = false
 		for i := range r {
