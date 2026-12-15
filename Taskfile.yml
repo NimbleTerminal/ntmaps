@@ -99,7 +99,7 @@ tasks:
   clean:
     desc: 'Clean built examples'
     cmds:
-      - rm -f bin/ntmaps-mapview bin/ntmaps-mapview3d bin/ntmaps-cityview3d bin/ntmaps-tiles3dview bin/ntmaps-explorer bin/ntmaps-pyramid bin/ntmaps-district bin/ntmaps-georef
+      - rm -f bin/ntmaps-mapview bin/ntmaps-mapview3d bin/ntmaps-cityview3d bin/ntmaps-tiles3dview bin/ntmaps-explorer bin/ntmaps-globeview bin/ntmaps-pyramid bin/ntmaps-district bin/ntmaps-georef
       - rm -rf .task
 
 ###############################################################################
@@ -113,6 +113,7 @@ tasks:
       - build-ex-cityview3d
       - build-ex-tiles3dview
       - build-ex-explorer
+      - build-ex-globeview
 
   bench-mapview3d:
     desc: 'Measure 3D software rendering and texture replacement without network or terminal I/O'
@@ -128,6 +129,11 @@ tasks:
     desc: 'Build the textured 3D map example'
     cmds:
       - go -C examples build -mod=readonly -o ../bin/ntmaps-mapview3d ./mapview3d
+
+  build-ex-globeview:
+    desc: 'Build the cartoon Earth globe example'
+    cmds:
+      - go -C examples build -mod=readonly -o ../bin/ntmaps-globeview ./globeview
 
   build-ex-explorer:
     desc: 'Build the sample map explorer with 2D and 3D views'
@@ -187,7 +193,7 @@ tasks:
       CGO_ENABLED: '0'
     cmds:
       - mkdir -p web/demos
-      - for: [explorer, mapview, mapview3d, tiles3dview]
+      - for: [explorer, mapview, mapview3d, tiles3dview, globeview]
         cmd: go -C examples build -mod=readonly -o ../web/demos/{{.ITEM}}.wasm ./{{.ITEM}}
 
   build-wasm-site:
@@ -203,7 +209,7 @@ tasks:
     cmds:
       - node --check web/site.js
       - node scripts/check-site.mjs
-      - for: [explorer, mapview, mapview3d, tiles3dview]
+      - for: [explorer, mapview, mapview3d, tiles3dview, globeview]
         cmd: node scripts/smoke-demo.mjs {{.ITEM}}
 
   serve-wasm-site:

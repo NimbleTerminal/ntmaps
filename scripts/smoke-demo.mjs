@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { setTimeout as delay } from 'node:timers/promises';
 const demo = process.argv[2];
-assert.ok(['explorer', 'mapview', 'mapview3d', 'tiles3dview'].includes(demo));
+assert.ok(['explorer', 'mapview', 'mapview3d', 'tiles3dview', 'globeview'].includes(demo));
 // Go disables Fetch when process.argv0 identifies Node. Give the WASM
 // runtime a browser-like process descriptor so the stub owns every request.
 const nodeProcess = process;
@@ -34,7 +34,7 @@ try {
   for (let n = 0; typeof globalThis.bubbletea_read !== 'function' && n < 100; n++) await delay(20);
   assert.equal(typeof globalThis.bubbletea_read, 'function');
   bubbletea_resize(100, 40);
-  const initialMarker = demo === 'explorer' ? '2D' : demo === 'tiles3dview' ? 'Stamford 3D Tiles' : demo === 'mapview' ? 'Loading' : 'map zoom';
+  const initialMarker = demo === 'explorer' ? '2D' : demo === 'tiles3dview' ? 'Stamford 3D Tiles' : demo === 'mapview' ? 'Loading' : demo === 'globeview' ? 'sun over' : 'map zoom';
   const initial = await expectOutput(initialMarker);
   if (demo === 'explorer') {
     assert.ok(initial.includes('\x1b[?1003h'), 'explorer enables terminal mouse motion reporting');
@@ -50,7 +50,7 @@ try {
   const encoded = advertised.match(/:msg=([A-Za-z0-9+/=]+)/)?.[1];
   assert.ok(encoded, 'action status payload');
   const description = Buffer.from(encoded, 'base64').toString('utf8');
-  const actionMarker = demo === 'explorer' ? '2D / 3D' : demo === 'tiles3dview' ? 'Orbit left' : demo === 'mapview' ? 'North' : 'Rotate left';
+  const actionMarker = demo === 'explorer' ? '2D / 3D' : demo === 'tiles3dview' ? 'Orbit left' : demo === 'mapview' ? 'North' : demo === 'globeview' ? 'Turn left' : 'Rotate left';
   assert.ok(description.includes(actionMarker));
   bubbletea_resize(60, 20);
   if (demo === 'explorer') {
