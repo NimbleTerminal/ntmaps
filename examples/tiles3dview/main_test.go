@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"image"
 	"image/color"
@@ -354,5 +355,78 @@ func TestFlagCamera(t *testing.T) {
 				t.Errorf("origin, field of view or projection changed: %+v, was %+v", got, base)
 			}
 		})
+	}
+}
+
+// With -trace every message through the viewer is a recorded cycle, named
+// for what it was, with the camera's step and the tileset's update timed;
+// the snapshot's settle and render are cycles too.
+func TestTiles3DViewTrace(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	trace := tiles3d.NewTrace(map[string]any{"tileset": "sample"})
+	scene := nt3d.NewScene()
+	tiles, err := nt3dtiles3dscene.Open(ctx, scene, trace.Fetcher(nt3dtiles3d.FS(tiles3d.SampleFS())), "tileset.json",
+		nt3dtiles3dscene.Options{Frame: tiles3d.SampleFrame(), OnTileLoaded: trace.TileLoaded, OnTileUnloaded: trace.TileUnloaded})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := newModel(ctx, cancel, scene, tiles, "stamford", nt3d.Software, picture.KittyMediumDirect, 0)
+	defer m.Close()
+	m.trace = trace
+
+	if err := snapshotSettle(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyRight})
+	m.Update(streamMsg{})
+	m.Update(tea.MouseMotionMsg{})
+	m.Update(struct{ odd int }{})
+	m.View()
+	for msg, want := range map[tea.Msg]string{picture.PresentedMsg{}: "presented", tea.WindowSizeMsg{}: "resize", groundLoadedMsg{}: "ground", tea.MouseWheelMsg{}: "mouse"} {
+		if got, _ := traceCause(msg); got != want {
+			t.Errorf("traceCause(%T) = %q, want %q", msg, got, want)
+		}
+	}
+
+	file := filepath.Join(t.TempDir(), "trace.ndjson")
+	var summary bytes.Buffer
+	if err := trace.Close(file, &summary); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var frames []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		var e map[string]any
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
+			t.Fatalf("%v: %s", err, line)
+		}
+		if e["kind"] == "frame" {
+			frames = append(frames, e)
+		}
+	}
+	if len(frames) != 5 {
+		t.Fatalf("%d cycles recorded, want 5:\n%s", len(frames), data)
+	}
+	if f := frames[0]; f["cause"] != "settle" || f["followed"] != true || f["resident"].(float64) < 1 {
+		t.Errorf("settle: %v", f)
+	}
+	if f := frames[1]; f["cause"] != "key" || f["detail"] != "right" || f["moved"] != true || f["d_azimuth"] != 5.0 || f["followed"] != false {
+		t.Errorf("key: %v", f)
+	}
+	if f := frames[2]; f["cause"] != "tick" || f["followed"] != true || f["moved"] != false || f["moving"] != true {
+		t.Errorf("tick: %v", f)
+	}
+	if f := frames[3]; f["cause"] != "mouse" || f["detail"] != "motion" {
+		t.Errorf("mouse: %v", f)
+	}
+	if f := frames[4]; f["cause"] != "other" || !strings.Contains(f["detail"].(string), "odd") {
+		t.Errorf("other: %v", f)
+	}
+	if !strings.Contains(summary.String(), "1 camera steps") {
+		t.Errorf("summary:\n%s", summary.String())
 	}
 }

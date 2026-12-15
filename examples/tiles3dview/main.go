@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strconv"
 	"strings"
@@ -90,6 +91,13 @@ type model struct {
 	// made; zero until there is one.
 	frameWidth  atomic.Int64
 	frameHeight atomic.Int64
+	// trace is nil unless -trace is given. followTime is how long the
+	// tileset's updates took in the cycle under way, and traceCam the camera
+	// as the cycle before left it.
+	trace      *tiles3d.Trace
+	followTime time.Duration
+	followed   bool
+	traceCam   nt3d.Camera
 }
 
 // newModel shows tiles in the viewer. With focusExtent zero the ground and
@@ -333,7 +341,15 @@ func (m *model) viewport() (width, height int) {
 // what is shown or loading changed.
 func (m *model) follow() bool {
 	width, height := m.viewport()
-	if err := m.tiles.Update(m.widget.Camera(), width, height); err != nil {
+	var began time.Time
+	if m.trace != nil {
+		began = time.Now()
+	}
+	err := m.tiles.Update(m.widget.Camera(), width, height)
+	if m.trace != nil {
+		m.followTime, m.followed = m.followTime+time.Since(began), true
+	}
+	if err != nil {
 		m.lastErr = err
 		return false
 	}
@@ -359,7 +375,72 @@ func (m *model) Init() tea.Cmd {
 	return tea.Batch(m.widget.Init(), streamTick())
 }
 
+// Update is one cycle of the viewer: every message comes through here, and
+// with -trace each is recorded with what it was and what it cost.
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if m.trace == nil {
+		return m.update(msg)
+	}
+	began := time.Now()
+	m.followTime, m.followed = 0, false
+	next, cmd := m.update(msg)
+	cause, detail := traceCause(msg)
+	shown := cause == "presented" || (cause == "rendered" && m.widget.RenderMode() == nt3d.Wireframe)
+	m.traceCycle(cause, detail, time.Since(began), m.widget.RenderTime(), shown)
+	return next, cmd
+}
+
+// traceCycle records a cycle that took cycle, for cause.
+func (m *model) traceCycle(cause, detail string, cycle, render time.Duration, shown bool) {
+	cam := m.widget.Camera()
+	m.trace.Frame(tiles3d.FrameSample{
+		Cause: cause, Detail: detail, Cycle: cycle, Update: m.followTime, Followed: m.followed,
+		Render: render, Shown: shown, Moved: cam != m.traceCam,
+		Distance: cam.Distance, Azimuth: cam.Azimuth, Elevation: cam.Elevation, Origin: cam.Origin,
+		MaxSSE: m.tiles.MaxScreenSpaceError(), Stats: m.tiles.Stats(),
+	})
+	m.traceCam = cam
+}
+
+// traceCause names what a message is, for the trace: the tick the tileset
+// follows the camera on, an input, or a step of the widget's drawing, whose
+// messages are its own and are known by their types' names.
+func traceCause(msg tea.Msg) (cause, detail string) {
+	switch v := msg.(type) {
+	case streamMsg:
+		return "tick", ""
+	case tea.KeyPressMsg:
+		return "key", v.String()
+	case tea.KeyMsg:
+		return "key", "release"
+	case tea.MouseWheelMsg:
+		return "mouse", "wheel"
+	case tea.MouseMotionMsg:
+		return "mouse", "motion"
+	case tea.MouseClickMsg:
+		return "mouse", "click"
+	case tea.MouseMsg:
+		return "mouse", "release"
+	case tea.WindowSizeMsg:
+		return "resize", ""
+	case groundLoadedMsg, demLoadedMsg:
+		return "ground", ""
+	case picture.PresentedMsg:
+		return "presented", ""
+	case nil:
+		return "other", "nil"
+	}
+	name := reflect.TypeOf(msg).String()
+	switch {
+	case strings.HasSuffix(name, "widget.rendered"):
+		return "rendered", ""
+	case strings.HasSuffix(name, "widget.wakeMsg"):
+		return "wake", ""
+	}
+	return "other", name
+}
+
+func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = v.Width, v.Height
@@ -509,6 +590,10 @@ func (m *model) groundStatus() string {
 }
 
 func (m *model) View() tea.View {
+	if m.trace != nil {
+		began := time.Now()
+		defer func() { m.trace.View(time.Since(began)) }()
+	}
 	v := m.widget.View()
 	clip := func(s string) string { return ansi.Truncate(s, max(1, m.width), "") }
 	st := m.tiles.Stats()
@@ -639,7 +724,7 @@ func exportSample(dir string) error {
 	})
 }
 
-func run() error {
+func run() (err error) {
 	defaultMedium := "direct"
 	if runtime.GOOS == "js" {
 		defaultMedium = "shm"
@@ -664,6 +749,7 @@ func run() error {
 	elevationFlag := flag.Float64("elevation", defaultElevation, fmt.Sprintf("initial camera elevation in degrees (clamped to ±%d)", maxElevation))
 	focusFlag := flag.String("focus", "", "lat,lon in decimal degrees: open the tileset over this place, for a tileset whose root covers the world")
 	groundExtentFlag := flag.Float64("ground-extent", 2000, fmt.Sprintf("half-width in meters of the ground square around -focus (at most %g)", tiles3d.MaxGroundExtent))
+	traceFlag := flag.String("trace", "", "write a diagnostic trace of fetches, tiles and frames to this file as newline-delimited JSON, with a summary on stderr at exit and in <file>.summary.txt")
 	exportFlag := flag.String("export-sample", "", "write the bundled Stamford 3D Tiles 1.1 sample tree to this directory and exit")
 	flag.Parse()
 
@@ -753,6 +839,24 @@ func run() error {
 		opts.AtCenter = true
 		label = filepath.Base(strings.TrimRight(*tilesetFlag, "/"))
 	}
+	// -trace records every fetch and every tile entering or leaving the
+	// scene from here on, and the summary is written last of all, once the
+	// screen has been given back.
+	var trace *tiles3d.Trace
+	if *traceFlag != "" {
+		trace = tiles3d.NewTrace(map[string]any{
+			"tileset": nt3dtiles3d.Redact(rootURI), "renderer": *rendererFlag, "medium": *mediumFlag, "snapshot": *snapshotFlag != "",
+			"sse": *sseFlag, "workers": opts.Workers, "max_bytes": opts.MaxBytes, "splat_budget": opts.SplatBudget,
+			"note": "workers, max_bytes and splat_budget of 0 are nt3d's defaults: 4 workers, 512 MiB, no splat budget",
+		})
+		fetcher = trace.Fetcher(fetcher)
+		opts.OnTileLoaded, opts.OnTileUnloaded = trace.TileLoaded, trace.TileUnloaded
+		defer func() {
+			if closeErr := trace.Close(*traceFlag, os.Stderr); closeErr != nil && err == nil {
+				err = fmt.Errorf("trace: %w", closeErr)
+			}
+		}()
+	}
 	// -focus draws the tileset in a frame at the place instead, with the
 	// ground and the camera around it.
 	focusExtent := 0.0
@@ -770,6 +874,7 @@ func run() error {
 	}
 	m := newModel(ctx, cancel, scene, tiles, label, mode, medium, focusExtent)
 	defer m.Close()
+	m.trace = trace
 
 	m.geoURL = *geoURLFlag
 	m.terrainGrid = *terrainGridFlag
@@ -805,12 +910,27 @@ func run() error {
 	m.widget.SetCamera(m.initialCam)
 
 	if *snapshotFlag != "" {
-		if err := tiles.Settle(ctx, m.widget.Camera(), 1280, 720); err != nil {
+		if err := snapshotSettle(ctx, m); err != nil {
 			return err
 		}
+		began := time.Now()
 		img, actual, err := m.widget.Snapshot(1280, 720)
 		if err != nil {
 			return err
+		}
+		if m.trace != nil {
+			// The first render also starts the renderer and uploads the
+			// scene; two more of the same picture say what a frame costs
+			// once that is done.
+			m.followTime, m.followed = 0, false
+			m.traceCycle("snapshot", "first", time.Since(began), time.Since(began), false)
+			for range 2 {
+				began = time.Now()
+				if _, _, err := m.widget.Snapshot(1280, 720); err != nil {
+					return err
+				}
+				m.traceCycle("snapshot", "again", time.Since(began), time.Since(began), false)
+			}
 		}
 		f, err := os.Create(*snapshotFlag)
 		if err != nil {
@@ -848,6 +968,19 @@ func run() error {
 			demorun.Binding("0", "Reset"),
 		},
 	})
+}
+
+// snapshotSettle loads everything the camera needs for a 1280 by 720
+// picture. With -trace the wait is one cycle of the trace, of cause
+// "settle".
+func snapshotSettle(ctx context.Context, m *model) error {
+	began := time.Now()
+	err := m.tiles.Settle(ctx, m.widget.Camera(), 1280, 720)
+	if m.trace != nil {
+		m.followTime, m.followed = time.Since(began), true
+		m.traceCycle("settle", "", time.Since(began), 0, false)
+	}
+	return err
 }
 
 func main() {
