@@ -464,3 +464,53 @@ func TestFetchDataResumesThroughDiskCache(t *testing.T) {
 		t.Fatalf("canceled: got %v", err)
 	}
 }
+
+// archiveSource is a local archive: it has encoded tiles, is read directly
+// and never copied into the disk cache.
+type archiveSource struct {
+	have map[ID][]byte
+}
+
+func (a archiveSource) Info() Info          { return Info{Name: "archive"} }
+func (a archiveSource) DiskCacheable() bool { return false }
+func (a archiveSource) TileData(_ context.Context, id ID) ([]byte, error) {
+	if data, ok := a.have[id]; ok {
+		return data, nil
+	}
+	return nil, ErrNotFound
+}
+func (a archiveSource) Tile(ctx context.Context, id ID) (image.Image, error) {
+	data, err := a.TileData(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return Decode(data)
+}
+
+// FetchData gives an archive's bytes when the archive is the first of a
+// FirstOf, as it does for the archive alone, and the next source's for a
+// tile the archive lacks.
+func TestFetchDataReadsAnArchiveBehindFirstOf(t *testing.T) {
+	local, remote := cachePNG(t, 5), cachePNG(t, 9)
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		_, _ = w.Write(remote)
+	}))
+	defer srv.Close()
+	inArchive, elsewhere := ID{Z: 2, X: 1, Y: 1}, ID{Z: 2, X: 2, Y: 1}
+	src := FirstOf(archiveSource{have: map[ID][]byte{inArchive: local}}, Provider{Name: "online", URL: srv.URL + "/{z}/{x}/{y}"})
+	l := NewLoader(Options{Dir: t.TempDir()})
+	got, err := l.FetchData(context.Background(), src.(DataSource), inArchive)
+	if err != nil || !bytes.Equal(got, local) || calls.Load() != 0 {
+		t.Fatalf("a tile the archive has: %d bytes, %v, %d requests; want the archive's bytes and no request", len(got), err, calls.Load())
+	}
+	got, err = l.FetchData(context.Background(), src.(DataSource), elsewhere)
+	if err != nil || !bytes.Equal(got, remote) || calls.Load() != 1 {
+		t.Fatalf("a tile the archive lacks: %d bytes, %v, %d requests; want the online source's", len(got), err, calls.Load())
+	}
+	// The picture path is as before.
+	if img, err := l.Fetch(context.Background(), src, inArchive); err != nil || img == nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+}

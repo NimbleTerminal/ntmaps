@@ -128,7 +128,13 @@ func (l *Loader) Fetch(ctx context.Context, src Source, id ID) (image.Image, err
 	if ok {
 		d.waiters++
 	} else {
-		dctx, cancel := context.WithCancel(context.Background())
+		base := context.Background()
+		if ctx.Value(slotKey{}) == any(l) {
+			// Asked for from inside one of this Loader's slots: the
+			// download is part of that fetch and takes no slot of its own.
+			base = context.WithValue(base, slotKey{}, l)
+		}
+		dctx, cancel := context.WithCancel(base)
 		d = &download{waiters: 1, cancel: cancel, done: make(chan struct{})}
 		l.inflight[k] = d
 		go l.run(dctx, d, k, src, id)
@@ -158,12 +164,11 @@ func (l *Loader) run(ctx context.Context, d *download, k cacheKey, src Source, i
 	var img image.Image
 	var err error
 	var expires time.Time
-	select {
-	case l.sem <- struct{}{}:
-		img, expires, err = l.load(ctx, src, id)
-		<-l.sem
-	case <-ctx.Done():
-		err = ctx.Err()
+	if slot, release, aerr := l.acquire(ctx); aerr != nil {
+		err = aerr
+	} else {
+		img, expires, err = l.load(slot, src, id)
+		release()
 	}
 	l.mu.Lock()
 	if err == nil && l.mem != nil {

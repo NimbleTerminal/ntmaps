@@ -116,8 +116,30 @@ func freshness(h http.Header, now time.Time, fallback time.Duration) (time.Time,
 }
 
 func (l *Loader) load(ctx context.Context, src Source, id ID) (image.Image, time.Time, error) {
-	_, img, expires, err := l.loadData(ctx, src, id)
+	_, img, expires, err := l.loadData(ctx, src, id, false)
 	return img, expires, err
+}
+
+// slotKey marks a context as running inside one of a Loader's concurrency
+// slots. A source that fetches through the Loader it is being fetched by,
+// as a resampling source over a grid does, would otherwise wait for a slot
+// while holding one, and with every slot held that way nothing moves.
+type slotKey struct{}
+
+// acquire takes one of the Loader's slots and returns the context to do
+// the work under and the func that gives the slot back. A context already
+// inside one of this Loader's slots takes no second one: the work it does
+// is part of the fetch that holds the slot.
+func (l *Loader) acquire(ctx context.Context) (context.Context, func(), error) {
+	if ctx.Value(slotKey{}) == any(l) {
+		return ctx, func() {}, nil
+	}
+	select {
+	case l.sem <- struct{}{}:
+		return context.WithValue(ctx, slotKey{}, l), func() { <-l.sem }, nil
+	case <-ctx.Done():
+		return ctx, func() {}, ctx.Err()
+	}
 }
 
 // FetchData returns a tile's encoded bytes exactly as the source supplied
@@ -125,21 +147,22 @@ func (l *Loader) load(ctx context.Context, src Source, id ID) (image.Image, time
 // costs no request, and a stale one is revalidated. It is what a bulk
 // download resumes through. Fetches share the Loader's concurrency limit.
 // The bytes are checked to decode as an image; they skip the memory cache.
-// A source that opts out of disk caching is read directly.
+// A source that opts out of disk caching is read directly, alone or as one
+// of a FirstOf. A source that fetches through this same Loader from inside
+// its own fetch shares the slot that fetch holds.
 func (l *Loader) FetchData(ctx context.Context, src DataSource, id ID) ([]byte, error) {
 	if !Fetchable(src) {
 		return nil, ErrNoSource
 	}
-	select {
-	case l.sem <- struct{}{}:
-		defer func() { <-l.sem }()
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	ctx, release, err := l.acquire(ctx)
+	if err != nil {
+		return nil, err
 	}
+	defer release()
 	if policy, ok := src.(DiskCachePolicy); ok && !policy.DiskCacheable() {
 		return src.TileData(ctx, id)
 	}
-	data, _, _, err := l.loadData(ctx, src, id)
+	data, _, _, err := l.loadData(ctx, src, id, true)
 	if err != nil {
 		return nil, err
 	}
@@ -149,11 +172,15 @@ func (l *Loader) FetchData(ctx context.Context, src DataSource, id ID) ([]byte, 
 	return data, nil
 }
 
-func (l *Loader) loadData(ctx context.Context, src Source, id ID) ([]byte, image.Image, time.Time, error) {
+// loadData loads a tile through the disk cache. wantData is set when the
+// caller is after the encoded bytes and not the picture: a source read
+// directly is then asked for its bytes, where otherwise it is asked for
+// its picture and there are none.
+func (l *Loader) loadData(ctx context.Context, src Source, id ID, wantData bool) ([]byte, image.Image, time.Time, error) {
 	// Keep each constituent's cache policy and validators separate.
 	if sources, ok := src.(firstOf); ok {
 		for _, source := range sources {
-			data, img, expires, err := l.loadData(ctx, source, id)
+			data, img, expires, err := l.loadData(ctx, source, id, wantData)
 			if !errors.Is(err, ErrNotFound) {
 				return data, img, expires, err
 			}
@@ -167,6 +194,14 @@ func (l *Loader) loadData(ctx context.Context, src Source, id ID) ([]byte, image
 	}
 	path := l.diskPath(src, id)
 	if policy, ok := src.(DiskCachePolicy); ok && !policy.DiskCacheable() {
+		if wantData {
+			// An archive behind FirstOf: its bytes, as FetchData gives
+			// them for the archive alone.
+			data, err := ds.TileData(ctx, id)
+			if !errors.Is(err, ErrNoData) {
+				return data, nil, time.Time{}, err
+			}
+		}
 		img, err := src.Tile(ctx, id)
 		return nil, img, time.Time{}, err
 	}

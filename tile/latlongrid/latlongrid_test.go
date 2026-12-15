@@ -10,6 +10,7 @@ import (
 	"math"
 	"sync"
 	"testing"
+	"time"
 
 	"nimbleterminal.dev/ntmaps/tile"
 )
@@ -192,6 +193,32 @@ func TestNewErrors(t *testing.T) {
 	} {
 		if _, err := New(g, o); err == nil {
 			t.Errorf("%s: made a source", name)
+		}
+	}
+}
+
+// A map shares one Loader between its sources, so a Source is fetched by
+// the Loader it fetches its grid through. With more tiles wanted than the
+// Loader has slots, every slot was held by a tile waiting for a slot.
+func TestSharingTheLoaderThatFetchesTheSource(t *testing.T) {
+	loader := tile.NewLoader(tile.Options{Concurrency: 2, MemoryCap: -1})
+	src, err := New(&grid{span: 180, size: 64}, Options{MaxLevel: 2, GridTileSize: 64, TileSize: 64, Loader: loader})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	ids := []tile.ID{{Z: 2, X: 0, Y: 1}, {Z: 2, X: 1, Y: 1}, {Z: 2, X: 2, Y: 1}, {Z: 2, X: 3, Y: 1}, {Z: 2, X: 0, Y: 2}, {Z: 2, X: 1, Y: 2}}
+	errs := make(chan error, len(ids))
+	for _, id := range ids {
+		go func() {
+			_, err := loader.Fetch(ctx, src, id)
+			errs <- err
+		}()
+	}
+	for range ids {
+		if err := <-errs; err != nil {
+			t.Fatalf("a tile fetched through the shared Loader: %v", err)
 		}
 	}
 }
