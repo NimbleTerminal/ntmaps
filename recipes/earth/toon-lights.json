@@ -1,0 +1,9 @@
+{
+  "plan": {"name": "toon-lights", "focus": {"lat": 40.7570, "lon": -73.9862, "min_zoom": 0, "max_zoom": 8, "span": 4}},
+  "source": {"name": "naturalearth", "kind": "vector", "style_file": "toon-lights.style.json",
+    "limits": {"positions": 4000000},
+    "address": "naturalearthdata.com 1:110m, 1:50m and 1:10m physical and cultural vectors", "date": "retrieved 2026-11-30",
+    "attribution": "Made with Natural Earth", "terms": "public domain"},
+  "encode": {"format": "png", "always": true},
+  "overview": {"width": 2048, "height": 1024}
+}

@@ -1,0 +1,12 @@
+{
+  "background": "#0b1d2e",
+  "layers": [
+    {"file": "data/ne_50m_land.geojson", "fill": "#24402b"},
+    {"file": "data/ne_50m_lakes.geojson", "fill": "#0b1d2e"},
+    {"file": "data/ne_50m_coastline.geojson", "stroke": "#ffe9a8", "width": 1},
+    {"file": "data/ne_50m_populated_places.geojson",
+     "point": {"color": "#ffe9a8", "radius": 1,
+               "scale": {"attribute": "POP_MAX", "type": "sqrt", "domain": [10000, 20000000],
+                         "radius": [0.5, 4], "brightness": [0.35, 1]}}}
+  ]
+}

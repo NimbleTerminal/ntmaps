@@ -1,0 +1,10 @@
+{
+  "sizes": "globe",
+  "layers": [
+    {"file": "data/ne_50m_populated_places.geojson", "max_zoom": 4, "filter": {"attribute": "POP_MAX", "min": 300000}, "point": {"color": "#ffd980", "radius": 1, "scale": {"attribute": "POP_MAX", "type": "sqrt", "domain": [300000, 20000000], "radius": [0.9, 3.6], "brightness": [0.6, 1]}}},
+    {"file": "data/ne_10m_populated_places.geojson", "min_zoom": 5, "max_zoom": 6, "filter": {"attribute": "POP_MAX", "min": 50000}, "point": {"color": "#ffd980", "radius": 1, "scale": {"attribute": "POP_MAX", "type": "sqrt", "domain": [50000, 20000000], "radius": [0.8, 3], "brightness": [0.6, 1]}}},
+    {"file": "data/ne_10m_populated_places.geojson", "min_zoom": 7, "filter": {"attribute": "POP_MAX", "min": 10000}, "point": {"color": "#ffd980", "radius": 1, "scale": {"attribute": "POP_MAX", "type": "sqrt", "domain": [10000, 2000000], "radius": [0.8, 2], "brightness": [0.6, 1]}}},
+    {"file": "data/ne_50m_urban_areas.geojson", "fill": "#ffd980", "min_zoom": 4, "max_zoom": 5},
+    {"file": "data/ne_10m_urban_areas.geojson", "fill": "#ffd980", "min_zoom": 6}
+  ]
+}

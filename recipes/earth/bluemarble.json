@@ -1,0 +1,10 @@
+{
+  "plan": {"name": "bluemarble", "boxes": [{"south": -90, "west": -180, "north": 90, "east": 180, "min_zoom": 0, "max_zoom": 3}]},
+  "source": {"name": "bluemarble", "kind": "raster",
+    "pictures": [{"path": "data/world.topo.bathy.200412.3x21600x10800.jpg"}],
+    "address": "world.topo.bathy.200412.3x21600x10800.jpg", "date": "2004-12",
+    "attribution": "NASA Earth Observatory, Blue Marble Next Generation",
+    "terms": "NASA imagery is generally not subject to copyright in the United States. Acknowledge NASA as the source; do not suggest NASA endorses any product or service."},
+  "encode": {"format": "jpeg", "quality": 85},
+  "overview": {"width": 2048, "height": 1024}
+}

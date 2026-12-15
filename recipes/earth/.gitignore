@@ -1,0 +1,3 @@
+# Downloaded inputs and baked outputs stay out of the repository.
+data/
+out/

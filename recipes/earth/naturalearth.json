@@ -1,0 +1,7 @@
+{
+  "plan": {"name": "naturalearth", "boxes": [{"south": -90, "west": -180, "north": 90, "east": 180, "min_zoom": 0, "max_zoom": 3}]},
+  "source": {"name": "naturalearth", "kind": "vector", "style_file": "style.json",
+    "address": "naturalearthdata.com 1:50m land, lakes, coastline, populated places", "date": "v5",
+    "attribution": "Made with Natural Earth", "terms": "public domain"},
+  "overview": {"width": 2048, "height": 1024}
+}

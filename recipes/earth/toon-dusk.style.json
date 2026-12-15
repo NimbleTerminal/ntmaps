@@ -1,0 +1,27 @@
+{
+  "background": "#1b3a55",
+  "sizes": "globe",
+  "layers": [
+    {"file": "data/ne_10m_bathymetry_K_200.geojson", "fill": "#12293f"},
+    {"file": "data/ne_10m_bathymetry_H_3000.geojson", "fill": "#0b1d2e"},
+    {"file": "data/ne_110m_land.geojson", "fill": "#465f4f", "max_zoom": 1},
+    {"file": "data/ne_50m_land.geojson", "fill": "#465f4f", "min_zoom": 2, "max_zoom": 4},
+    {"file": "data/ne_10m_land.geojson", "fill": "#465f4f", "min_zoom": 5},
+    {"file": "data/ne_110m_glaciated_areas.geojson", "fill": "#e6ebe8", "max_zoom": 1},
+    {"file": "data/ne_50m_glaciated_areas.geojson", "fill": "#e6ebe8", "min_zoom": 2, "max_zoom": 4},
+    {"file": "data/ne_10m_glaciated_areas.geojson", "fill": "#e6ebe8", "min_zoom": 5},
+    {"file": "data/ne_50m_antarctic_ice_shelves_polys.geojson", "fill": "#cfdadb", "max_zoom": 4},
+    {"file": "data/ne_10m_antarctic_ice_shelves_polys.geojson", "fill": "#cfdadb", "min_zoom": 5},
+    {"file": "data/ne_110m_lakes.geojson", "fill": "#1b3a55", "max_zoom": 1},
+    {"file": "data/ne_50m_lakes.geojson", "fill": "#1b3a55", "min_zoom": 2, "max_zoom": 4},
+    {"file": "data/ne_10m_lakes.geojson", "fill": "#1b3a55", "min_zoom": 5},
+    {"file": "data/ne_10m_rivers_lake_centerlines.geojson", "stroke": "#1b3a55", "width": 1, "min_zoom": 6},
+    {"file": "data/ne_50m_admin_0_boundary_lines_land.geojson", "stroke": "#93a39a", "width": 1, "max_zoom": 4, "off": true},
+    {"file": "data/ne_10m_admin_0_boundary_lines_land.geojson", "stroke": "#93a39a", "width": 1, "min_zoom": 5, "off": true},
+    {"file": "data/ne_110m_coastline.geojson", "stroke": "#04070b", "width": 1.5, "max_zoom": 1},
+    {"file": "data/ne_50m_coastline.geojson", "stroke": "#04070b", "width": 1.5, "min_zoom": 2, "max_zoom": 4},
+    {"file": "data/ne_10m_coastline.geojson", "stroke": "#04070b", "width": 1.5, "min_zoom": 5},
+    {"file": "data/ne_50m_antarctic_ice_shelves_lines.geojson", "stroke": "#04070b", "width": 1.5, "max_zoom": 4},
+    {"file": "data/ne_10m_antarctic_ice_shelves_lines.geojson", "stroke": "#04070b", "width": 1.5, "min_zoom": 5}
+  ]
+}
