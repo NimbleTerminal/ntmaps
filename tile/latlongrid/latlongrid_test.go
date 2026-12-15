@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -89,7 +90,7 @@ func TestMercatorTilesFromTheGrid(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if info := s.Info(); info.Name != "grid+mercator" || info.Attribution != "test grid" || info.TileSize != 64 || info.MaxZoom < 5 || info.MaxZoom > 7 {
+		if info := s.Info(); info.Name != fmt.Sprintf("grid+mercator-%g-0-5-64-64", span) || info.Attribution != "test grid" || info.TileSize != 64 || info.MaxZoom < 5 || info.MaxZoom > 7 {
 			t.Errorf("span %v: info %+v", span, info)
 		}
 		// From shrinking the grid's top level to enlarging its deepest.

@@ -32,7 +32,9 @@ import (
 // Options describes the grid and the tiles to make from it.
 type Options struct {
 	// Name keys ntmaps' caches. Empty means the grid's name with
-	// "+mercator".
+	// "+mercator" and the span, levels and tile sizes, so that the same
+	// grid read another way does not share cached tiles. A Name given
+	// here must change with them too.
 	Name string
 	// Attribution is the credit. Empty means the grid's.
 	Attribution string
@@ -107,7 +109,9 @@ func New(grid tile.DataSource, o Options) (*Source, error) {
 	}
 	gi := grid.Info()
 	if o.Name == "" {
-		o.Name = gi.Name + "+mercator"
+		// The name keys caches, so it carries everything that decides a
+		// tile's picture: the same grid read another way is other tiles.
+		o.Name = fmt.Sprintf("%s+mercator-%g-%d-%d-%d-%d", gi.Name, o.Span, o.MinLevel, o.MaxLevel, o.GridTileSize, o.TileSize)
 	}
 	if o.Attribution == "" {
 		o.Attribution = gi.Attribution

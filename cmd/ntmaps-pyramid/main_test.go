@@ -269,6 +269,36 @@ func TestParseJob(t *testing.T) {
 			t.Errorf("changing the %s kept the cache key", name)
 		}
 	}
+
+	// A latlon source's tiles are made from its grid's, so how the grid
+	// is read is part of their key; the grid's own tiles, fetched as they
+	// are, keep theirs. A key that held before grids were in it is kept
+	// for every other kind.
+	if got := a.cacheName(); got != "a#"+hashParts([]string{"wmts", "u", "x", "", "", "", "b=2", "time=1"}) {
+		t.Errorf("the cache key of a wmts source changed: %s", got)
+	}
+	g := sourceSpec{Name: "g", Kind: "latlon", URL: "u", TileSize: 256, Grid: &gridSpec{Span: 180, MaxLevel: 8, TileSize: 512}}
+	for name, change := range map[string]func(*sourceSpec){
+		"span":           func(s *sourceSpec) { s.Grid.Span = 288 },
+		"min level":      func(s *sourceSpec) { s.Grid.MinLevel = 1 },
+		"max level":      func(s *sourceSpec) { s.Grid.MaxLevel = 7 },
+		"grid tile size": func(s *sourceSpec) { s.Grid.TileSize = 256 },
+		"tile size":      func(s *sourceSpec) { s.TileSize = 512 },
+	} {
+		c := g
+		grid := *g.Grid
+		c.Grid = &grid
+		change(&c)
+		if c.cacheName() == g.cacheName() {
+			t.Errorf("changing the grid's %s kept the cache key", name)
+		}
+		if c.fetchedName() != g.fetchedName() {
+			t.Errorf("changing the grid's %s changed the key of the tiles fetched", name)
+		}
+	}
+	if g.fetchedName() == g.cacheName() {
+		t.Error("fetched and resampled tiles share a key")
+	}
 }
 
 // FuzzParseJob feeds arbitrary bytes to the job reader: wrong input is an

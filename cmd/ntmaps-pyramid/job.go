@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"nimbleterminal.dev/ntmaps/geodata"
@@ -218,18 +219,43 @@ func (s sourceSpec) validate() error {
 
 // cacheName keys the disk cache by everything that decides which bytes a
 // tile has, so that two jobs reusing a name for different services never
-// read each other's tiles.
+// read each other's tiles. For a latlon source that includes the grid and
+// the tile size: its tiles are made from the grid's, so the same address
+// read as another grid gives other pictures.
 func (s sourceSpec) cacheName() string {
-	h := sha256.New()
+	parts := s.fetchedParts()
+	if s.Kind == "latlon" && s.Grid != nil {
+		g := s.Grid
+		parts = append(parts, "grid",
+			strconv.FormatFloat(g.Span, 'g', -1, 64), strconv.Itoa(g.MinLevel), strconv.Itoa(g.MaxLevel),
+			strconv.Itoa(g.TileSize), strconv.Itoa(s.TileSize))
+	}
+	return s.Name + "#" + hashParts(parts)
+}
+
+// fetchedName keys the tiles fetched as they are from a latlon source's
+// grid. They depend on the address alone, so a change to how the grid is
+// read reuses them.
+func (s sourceSpec) fetchedName() string {
+	return s.Name + "#" + hashParts(s.fetchedParts()) + "-grid"
+}
+
+// fetchedParts is what decides the bytes a service returns for a tile.
+func (s sourceSpec) fetchedParts() []string {
 	dims := make([]string, 0, len(s.Dimensions))
 	for k, v := range s.Dimensions {
 		dims = append(dims, k+"="+v)
 	}
 	sort.Strings(dims)
-	for _, part := range append([]string{s.Kind, s.URL, s.Layer, s.Style, s.TileMatrixSet, s.Format}, dims...) {
+	return append([]string{s.Kind, s.URL, s.Layer, s.Style, s.TileMatrixSet, s.Format}, dims...)
+}
+
+func hashParts(parts []string) string {
+	h := sha256.New()
+	for _, part := range parts {
 		fmt.Fprintf(h, "%d:%s\n", len(part), part)
 	}
-	return s.Name + "#" + hex.EncodeToString(h.Sum(nil))[:12]
+	return hex.EncodeToString(h.Sum(nil))[:12]
 }
 
 func isURL(s string) bool {
@@ -337,7 +363,7 @@ func (s sourceSpec) open(ctx context.Context, e env) (pyramid.Source, error) {
 		})
 	case "latlon":
 		// The template reads {z}/{y}/{x} as level/row/column.
-		grid := tile.Provider{Name: s.cacheName() + "-grid", URL: s.URL, Attribution: s.Attribution, TileSize: s.Grid.TileSize, UserAgent: e.userAgent}
+		grid := tile.Provider{Name: s.fetchedName(), URL: s.URL, Attribution: s.Attribution, TileSize: s.Grid.TileSize, UserAgent: e.userAgent}
 		var loader *tile.Loader
 		if e.cacheDir != "" {
 			loader = tile.NewLoader(tile.Options{Dir: e.cacheDir, DiskCap: -1, MemoryCap: -1})
