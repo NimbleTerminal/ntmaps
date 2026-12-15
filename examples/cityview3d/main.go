@@ -17,6 +17,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	chart "github.com/NimbleMarkets/ntcharts3d"
 	"nimbleterminal.dev/ntmaps/city"
+	"nimbleterminal.dev/ntmaps/city/vectortiles"
 	"nimbleterminal.dev/ntmaps/examples/internal/cityview"
 	"nimbleterminal.dev/ntmaps/examples/internal/demorun"
 	"nimbleterminal.dev/ntmaps/tile"
@@ -75,7 +76,7 @@ func loadVectorPMTiles(spec string, bounds city.Bounds, explicitCenter bool, rad
 			}
 		}
 	}
-	d, err := raw.ExtractCity(ctx, bounds, pmtiles.CityOptions{})
+	d, err := vectortiles.Extract(ctx, raw, bounds, vectortiles.Options{})
 	if err != nil {
 		return city.Dataset{}, err
 	}

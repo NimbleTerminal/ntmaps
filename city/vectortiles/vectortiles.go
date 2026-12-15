@@ -1,4 +1,12 @@
-package pmtiles
+// Package vectortiles reads a neighborhood for the city package out of an
+// archive of vector tiles: Mapbox Vector Tiles in a PMTiles archive, in
+// the Protomaps Basemaps, OpenMapTiles or Shortbread schema, or with plain
+// OpenStreetMap tags.
+//
+// It is apart from tile/pmtiles so that reading an archive does not bring
+// in the 3D city code, and apart from city so that building a scene does
+// not bring in the tile readers.
+package vectortiles
 
 import (
 	"context"
@@ -8,47 +16,54 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"nimbleterminal.dev/ntmaps/city"
 	"nimbleterminal.dev/ntmaps/tile"
+	"nimbleterminal.dev/ntmaps/tile/pmtiles"
 )
 
-// CityOptions configures city.Dataset extraction from a vector MVT RawArchive.
-type CityOptions struct {
+// Options configures Extract.
+type Options struct {
 	// Zoom selects the MVT zoom level to query, clamped to [MinZoom, MaxZoom].
 	// Zero selects Header().MaxZoom.
 	Zoom int
 
-	// MaxTiles bounds how many MVT tiles one ExtractCity call may read.
+	// MaxTiles bounds how many MVT tiles one Extract call may read.
 	// Zero selects 64.
 	MaxTiles int
 
 	// BuildingLayers names the vector layers searched for building footprints
-	// and building parts (case-insensitive). Empty selects ["buildings", "building"].
+	// and building parts (case-insensitive). Empty selects
+	// ["buildings", "building", "building_part"].
 	BuildingLayers []string
 
 	// RoadLayers names the vector layers searched for road, street, and path
 	// centerlines (case-insensitive). Empty selects ["roads", "transportation", "streets"].
 	RoadLayers []string
 
-	// MVTLimits bounds per-tile MVT decoding. Zero fields use MVTLimits defaults
-	// (bounded by the archive's MaxTileBytes).
-	MVTLimits MVTLimits
+	// MVTLimits bounds per-tile MVT decoding. Zero fields use the
+	// pmtiles.MVTLimits defaults, and no tile may be larger than the
+	// archive's own Options.MaxTileBytes.
+	MVTLimits pmtiles.MVTLimits
 }
 
-// ExtractCity reads vector MVT tiles covering bounds from a RawArchive and
+// Extract reads the vector tiles of a that cover bounds and
 // translates Protomaps Basemaps, OpenMapTiles, Shortbread, and OSM-tagged
 // building polygons (including courtyard holes and building parts) and road
 // polylines into a city.Dataset ready for city.Build / city.BuildWithOptions.
-func (a *RawArchive) ExtractCity(ctx context.Context, bounds city.Bounds, opts CityOptions) (city.Dataset, error) {
-	if a.Header().TileType != TypeMVT {
-		return city.Dataset{}, fmt.Errorf("%w: tile type %d is not MVT", ErrUnsupported, a.Header().TileType)
+func Extract(ctx context.Context, a *pmtiles.RawArchive, bounds city.Bounds, opts Options) (city.Dataset, error) {
+	if a == nil {
+		return city.Dataset{}, errors.New("vectortiles: no archive")
+	}
+	if a.Header().TileType != pmtiles.TypeMVT {
+		return city.Dataset{}, fmt.Errorf("%w: tile type %d is not MVT", pmtiles.ErrUnsupported, a.Header().TileType)
 	}
 	if err := bounds.Validate(); err != nil {
 		return city.Dataset{}, err
 	}
 	if opts.MaxTiles < 0 {
-		return city.Dataset{}, ErrMVTLimit
+		return city.Dataset{}, pmtiles.ErrMVTLimit
 	}
 	maxTiles := opts.MaxTiles
 	if maxTiles == 0 {
@@ -81,7 +96,7 @@ func (a *RawArchive) ExtractCity(ctx context.Context, bounds city.Bounds, opts C
 	}
 	tileCount := (tx1 - tx0 + 1) * (ty1 - ty0 + 1)
 	if tileCount > maxTiles {
-		return city.Dataset{}, fmt.Errorf("pmtiles: bounds span %d MVT tiles at zoom %d (max %d)", tileCount, zoom, maxTiles)
+		return city.Dataset{}, fmt.Errorf("vectortiles: bounds span %d MVT tiles at zoom %d (max %d)", tileCount, zoom, maxTiles)
 	}
 
 	bLayers := opts.BuildingLayers
@@ -102,9 +117,6 @@ func (a *RawArchive) ExtractCity(ctx context.Context, bounds city.Bounds, opts C
 	}
 
 	mvtLimits := opts.MVTLimits
-	if mvtLimits.MaxBytes == 0 || mvtLimits.MaxBytes > a.archive.maxTile {
-		mvtLimits.MaxBytes = a.archive.maxTile
-	}
 
 	out := city.Dataset{
 		Attribution: "© OpenStreetMap contributors (ODbL)",
@@ -178,7 +190,7 @@ func (a *RawArchive) ExtractCity(ctx context.Context, bounds city.Bounds, opts C
 				}
 
 				for _, feat := range layer.Features {
-					if isBuildingLayer && feat.Type == MVTGeomPolygon {
+					if isBuildingLayer && feat.Type == pmtiles.MVTGeomPolygon {
 						tags, isPart, skip := translateMVTBuildingTags(layer.Name, feat.Tags)
 						if skip {
 							continue
@@ -242,7 +254,7 @@ func (a *RawArchive) ExtractCity(ctx context.Context, bounds city.Bounds, opts C
 						}
 					}
 
-					if isRoadLayer && feat.Type == MVTGeomLineString {
+					if isRoadLayer && feat.Type == pmtiles.MVTGeomLineString {
 						hw, name, oneWay, reverse, width, rTags, ok := translateMVTRoadTags(feat.Tags)
 						if !ok {
 							continue
@@ -255,7 +267,7 @@ func (a *RawArchive) ExtractCity(ctx context.Context, bounds city.Bounds, opts C
 								}
 								pts := make([]city.Coordinate, 0, len(cl))
 								for _, p := range cl {
-									lat, lon := MVTProjectExact(id, float64(extent), p[0], p[1])
+									lat, lon := pmtiles.MVTProjectExact(id, float64(extent), p[0], p[1])
 									c := city.Coordinate{Lat: lat, Lon: lon}
 									if !c.Valid() {
 										pts = nil
@@ -302,30 +314,13 @@ func (a *RawArchive) ExtractCity(ctx context.Context, bounds city.Bounds, opts C
 	return out, nil
 }
 
-// MVTProjectExact projects floating-point tile coordinates (used when clipping
-// lines to exact [0..extent] tile boundaries) to WGS84 degrees.
-func MVTProjectExact(id tile.ID, extent, px, py float64) (lat, lon float64) {
-	if extent <= 0 {
-		extent = 4096
-	}
-	n := math.Exp2(float64(id.Z))
-	if n <= 0 || math.IsInf(n, 0) {
-		return 0, 0
-	}
-	u := (float64(id.X) + px/extent) / n
-	v := max(0, min(1, (float64(id.Y)+py/extent)/n))
-	lon = max(-180.0, min(180.0, u*360.0-180.0))
-	lat = math.Atan(math.Sinh(math.Pi*(1-2*v))) * 180.0 / math.Pi
-	return lat, lon
-}
-
-func projectMVTRing(id tile.ID, extent uint32, ring []MVTPoint) ([]city.Coordinate, bool) {
+func projectMVTRing(id tile.ID, extent uint32, ring []pmtiles.MVTPoint) ([]city.Coordinate, bool) {
 	if len(ring) < 4 || len(ring) > 512 {
 		return nil, false
 	}
 	pts := make([]city.Coordinate, 0, len(ring))
 	for _, p := range ring {
-		lat, lon := MVTProject(id, extent, p)
+		lat, lon := pmtiles.MVTProject(id, extent, p)
 		c := city.Coordinate{Lat: lat, Lon: lon}
 		if !c.Valid() {
 			return nil, false
@@ -380,7 +375,7 @@ func ringAverageLatLon(ring []city.Coordinate) (lat, lon float64) {
 
 // clipMVTLineToTile clips a tile-space polyline to [0, extent] × [0, extent]
 // so road segments extending into MVT tile buffers do not overlap across adjacent tiles.
-func clipMVTLineToTile(line []MVTPoint, extent float64) [][][2]float64 {
+func clipMVTLineToTile(line []pmtiles.MVTPoint, extent float64) [][][2]float64 {
 	var polylines [][][2]float64
 	var cur [][2]float64
 
@@ -452,7 +447,7 @@ func liangBarsky(x0, y0, x1, y1, xmin, ymin, xmax, ymax float64) (cx0, cy0, cx1,
 	return x0 + t0*dx, y0 + t0*dy, x0 + t1*dx, y0 + t1*dy, true
 }
 
-func translateMVTBuildingTags(layerName string, src map[string]MVTValue) (tags map[string]string, isPart bool, skip bool) {
+func translateMVTBuildingTags(layerName string, src map[string]pmtiles.MVTValue) (tags map[string]string, isPart bool, skip bool) {
 	if hide, ok := src["hide_3d"]; ok {
 		if b, bOK := hide.Bool(); bOK && b {
 			// OpenMapTiles sets hide_3d=true on footprints superseded by building_part features;
@@ -518,7 +513,7 @@ func translateMVTBuildingTags(layerName string, src map[string]MVTValue) (tags m
 	return tags, isPart, false
 }
 
-func translateMVTRoadTags(src map[string]MVTValue) (highway, name string, oneWay, reverse bool, width float64, tags map[string]string, ok bool) {
+func translateMVTRoadTags(src map[string]pmtiles.MVTValue) (highway, name string, oneWay, reverse bool, width float64, tags map[string]string, ok bool) {
 	kind := strings.ToLower(firstMVTStr(src, "highway", "pmap:kind", "kind", "class"))
 	detail := strings.ToLower(firstMVTStr(src, "pmap:kind_detail", "kind_detail", "subclass", "service"))
 
@@ -625,12 +620,12 @@ func translateMVTRoadTags(src map[string]MVTValue) (highway, name string, oneWay
 
 	if ow, exists := src["oneway"]; exists {
 		switch {
-		case ow.Kind == MVTBool:
+		case ow.Kind == pmtiles.MVTBool:
 			if b, _ := ow.Bool(); b {
 				oneWay = true
 				tags["oneway"] = "yes"
 			}
-		case ow.Kind == MVTInt || ow.Kind == MVTSInt:
+		case ow.Kind == pmtiles.MVTInt || ow.Kind == pmtiles.MVTSInt:
 			iv, _ := ow.Int64()
 			if iv == 1 {
 				oneWay = true
@@ -662,14 +657,14 @@ func translateMVTRoadTags(src map[string]MVTValue) (highway, name string, oneWay
 	return highway, name, oneWay, reverse, width, tags, true
 }
 
-func tagStr(src map[string]MVTValue, key string) string {
+func tagStr(src map[string]pmtiles.MVTValue, key string) string {
 	if v, ok := src[key]; ok {
 		return strings.TrimSpace(v.String())
 	}
 	return ""
 }
 
-func firstMVTStr(src map[string]MVTValue, keys ...string) string {
+func firstMVTStr(src map[string]pmtiles.MVTValue, keys ...string) string {
 	for _, k := range keys {
 		if s := tagStr(src, k); s != "" {
 			return s
@@ -694,4 +689,27 @@ func boolBit(v bool) uint64 {
 		return 1
 	}
 	return 0
+}
+
+// maxAttribution bounds an archive's name and credit, in characters.
+const maxAttribution = 500
+
+// plainAttribution makes an archive's name or credit one line of printable
+// text: it is shown on a terminal, and an archive someone else made could
+// otherwise put escape sequences on the screen.
+func plainAttribution(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) {
+			return ' '
+		}
+		if !unicode.IsPrint(r) {
+			return -1
+		}
+		return r
+	}, s)
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > maxAttribution {
+		s = string(r[:maxAttribution]) + "…"
+	}
+	return s
 }

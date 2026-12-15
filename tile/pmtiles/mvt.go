@@ -246,8 +246,13 @@ func (a *RawArchive) ReadMVT(ctx context.Context, id tile.ID) (MVTTile, error) {
 	return a.ReadMVTWithLimits(ctx, id, MVTLimits{MaxBytes: a.archive.maxTile})
 }
 
-// ReadMVTWithLimits reads and decodes a Mapbox Vector Tile using explicit limits.
+// ReadMVTWithLimits reads and decodes a Mapbox Vector Tile using explicit
+// limits. No tile may be larger than the archive's Options.MaxTileBytes:
+// a zero or larger limits.MaxBytes is that.
 func (a *RawArchive) ReadMVTWithLimits(ctx context.Context, id tile.ID, limits MVTLimits) (MVTTile, error) {
+	if limits.MaxBytes == 0 || limits.MaxBytes > a.archive.maxTile {
+		limits.MaxBytes = a.archive.maxTile
+	}
 	if a.Header().TileType != TypeMVT {
 		return MVTTile{}, fmt.Errorf("%w: tile type %d is not MVT", ErrUnsupported, a.Header().TileType)
 	}
@@ -1264,4 +1269,21 @@ func appendTag(dst []byte, fieldNum uint32, wireType uint8) []byte {
 func appendLenBytes(dst []byte, b []byte) []byte {
 	dst = binary.AppendUvarint(dst, uint64(len(b)))
 	return append(dst, b...)
+}
+
+// MVTProjectExact projects floating-point tile coordinates (used when clipping
+// lines to exact [0..extent] tile boundaries) to WGS84 degrees.
+func MVTProjectExact(id tile.ID, extent, px, py float64) (lat, lon float64) {
+	if extent <= 0 {
+		extent = 4096
+	}
+	n := math.Exp2(float64(id.Z))
+	if n <= 0 || math.IsInf(n, 0) {
+		return 0, 0
+	}
+	u := (float64(id.X) + px/extent) / n
+	v := max(0, min(1, (float64(id.Y)+py/extent)/n))
+	lon = max(-180.0, min(180.0, u*360.0-180.0))
+	lat = math.Atan(math.Sinh(math.Pi*(1-2*v))) * 180.0 / math.Pi
+	return lat, lon
 }

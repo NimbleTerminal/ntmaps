@@ -87,7 +87,7 @@ Exceeding one returns `pmtiles.ErrTooLarge`. Remote reads require HTTP 206.
 
 - `ReadTileRaw(ctx, tile.ID{Z: z, X: x, Y: y})` returns decompressed tile bytes.
 - `DecodeMVT` and `RawArchive.ReadMVT` decode Mapbox Vector Tile 2.1 layers, typed properties and geometries with the standard library alone. `EncodeMVT` writes them.
-- `RawArchive.ExtractCity` translates Protomaps Basemaps, OpenMapTiles, Shortbread and OSM-tagged buildings and roads into a `city.Dataset`.
+- `vectortiles.Extract`, in `nimbleterminal.dev/ntmaps/city/vectortiles`, takes a `RawArchive` and translates Protomaps Basemaps, OpenMapTiles, Shortbread and OSM-tagged buildings and roads into a `city.Dataset`.
 - `Header().TileType` tells vector from raster, and `Metadata()` exposes the archive's JSON.
 
 A `RawArchive` is not a `tile.Source`: no 2D drawing of vector tiles is included, and the raster `Open` functions reject vector archives.
