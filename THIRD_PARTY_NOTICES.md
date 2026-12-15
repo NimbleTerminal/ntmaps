@@ -63,7 +63,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## charm.land/bubbletea/v2 v2.2.0
+## charm.land/bubbletea/v2 v2.3.0
 
 ```
 MIT License
@@ -115,7 +115,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## github.com/NimbleMarkets/ntcharts3d v0.4.0
+## github.com/NimbleMarkets/ntcharts3d v0.5.0
 
 ```
 MIT License
@@ -157,6 +157,38 @@ copyright notice, this list of conditions and the following disclaimer
 in the documentation and/or other materials provided with the
 distribution.
    * Neither the name of @atotto. nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+## github.com/bits-and-blooms/bitset v1.30.0
+
+```
+Copyright (c) 2014 the bitset authors. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Google Inc. nor the names of its
 contributors may be used to endorse or promote products derived from
 this software without specific prior written permission.
 
@@ -225,7 +257,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## github.com/charmbracelet/ultraviolet v0.0.0-20261125122737-8ed499892fb4
+## github.com/charmbracelet/ultraviolet v0.0.0-20261204153200-39a299002c94
 
 ```
 MIT License
@@ -407,7 +439,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## github.com/ebitengine/purego v0.10.1
+## github.com/ebitengine/purego v0.11.3
 
 ```
                                  Apache License
@@ -670,7 +702,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-## github.com/go-webgpu/goffi v0.6.8
+## github.com/go-webgpu/goffi v0.6.9
 
 ```
 MIT License
@@ -710,7 +742,7 @@ The Apache-2.0 licensed files retain their original SPDX headers
 with dual copyright attribution.
 ```
 
-## github.com/gogpu/gpucontext v0.32.0
+## github.com/gogpu/gpucontext v0.32.2
 
 ```
 MIT License
@@ -736,7 +768,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## github.com/gogpu/gputypes v0.8.2
+## github.com/gogpu/gputypes v0.9.3
 
 ```
 MIT License
@@ -762,7 +794,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## github.com/gogpu/naga v0.20.4
+## github.com/gogpu/naga v0.22.9
 
 ```
 MIT License
@@ -788,7 +820,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## github.com/gogpu/wgpu v0.34.5
+## github.com/gogpu/wgpu v0.35.9
 
 ```
 MIT License
@@ -814,7 +846,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## github.com/klauspost/compress v1.20.5
+## github.com/klauspost/compress v1.21.0
 
 ```
 Copyright (c) 2012 The Go Authors. All rights reserved.
@@ -1161,7 +1193,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## github.com/mattn/go-runewidth v0.0.31
+## github.com/mattn/go-runewidth v0.0.33
 
 ```
 The MIT License (MIT)
@@ -1193,32 +1225,6 @@ SOFTWARE.
 MIT License
 
 Copyright (c) 2022 Erik Geiser and Christian Muehlhaeuser
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-## github.com/neomantra/bubbletea/v2 v2.0.0-20261020122444-536722b0bdb6
-
-```
-MIT License
-
-Copyright (c) 2020-2026 Charmbracelet, Inc.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -1379,7 +1385,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## golang.org/x/image v0.48.0
+## golang.org/x/image v0.49.0
 
 ```
 Copyright 2009 The Go Authors.
@@ -1443,7 +1449,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-## golang.org/x/sys v0.50.0
+## golang.org/x/sys v0.51.0
 
 ```
 Copyright 2009 The Go Authors.
@@ -1475,7 +1481,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-## golang.org/x/text v0.44.0
+## golang.org/x/text v0.45.0
 
 ```
 Copyright 2009 The Go Authors.
@@ -1507,7 +1513,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-## nimbleterminal.dev/booba v0.13.0
+## nimbleterminal.dev/booba v0.14.0
 
 ```
 MIT License
@@ -1541,7 +1547,7 @@ The following files are under their respective licenses:
   * ./etc/booba.png remains **All Rights Reserved** by Neomantra Corp.  You may use it only in unmodified form and only as part of this project (e.g., in forks or distributions of the project).  You may **not** extract it for unrelated use, modify it, or redistribute it separately without explicit permission.
 ```
 
-## nimbleterminal.dev/nt3d v0.14.0
+## nimbleterminal.dev/nt3d v0.15.0
 
 ```
 MIT License
@@ -1567,7 +1573,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## nimbleterminal.dev/ntcanvas v0.2.0
+## nimbleterminal.dev/ntcanvas v0.3.1
 
 ```
 MIT License
@@ -1598,11 +1604,12 @@ SOFTWARE.
 Canvas, baseline tests and the logo example are extracted from NTCharts,
 Copyright (c) 2024–2026 Neomantra Corp., under the MIT license (LICENSE).
 Original source headers are retained. Site and QA tooling are adapted from ntpicture.
-Browser runtime licenses are in web/licenses; regenerate dependency notices with
-`task notices`. Generated runtime assets retain their upstream licenses.
+Dependency and browser runtime licenses are in THIRD_PARTY_NOTICES.md; regenerate
+them from the pinned modules with `task notices`. Generated runtime assets retain
+their upstream licenses.
 ```
 
-## nimbleterminal.dev/ntgpuimage v0.6.0
+## nimbleterminal.dev/ntgpuimage v0.7.0
 
 ```
 MIT License
@@ -1628,7 +1635,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## nimbleterminal.dev/ntpicture v0.2.0
+## nimbleterminal.dev/ntpicture v0.3.1
 
 ```
 MIT License

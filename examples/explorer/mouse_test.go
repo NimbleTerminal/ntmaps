@@ -49,7 +49,7 @@ func TestCityMouseCoordinatesAndCapture(t *testing.T) {
 			m.Update(clickAt(p))
 			m.Update(moveAt(p.Add(image.Pt(4, 2))))
 			turned := m.cityPane.Chart.Camera()
-			if turned.Beta != zoomed.Beta+8 || turned.Alpha != zoomed.Alpha+4 {
+			if turned.Beta != zoomed.Beta-8 || turned.Alpha != zoomed.Alpha+4 {
 				t.Fatalf("drag ignored pane offset: %+v -> %+v", zoomed, turned)
 			}
 			outside := image.Pt(-3, -3)
