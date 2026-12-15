@@ -236,6 +236,26 @@ func sRGBToLinearByte(u uint8) uint8 {
 	return uint8(math.Round(min(1, max(0, lin)) * 255))
 }
 
+// linearVertexColor is a vertex color as written to COLOR_0: RGB from sRGB
+// to linear, alpha as is, and an alpha of 0 (an unset color) opaque.
+func linearVertexColor(c color.RGBA) [4]byte {
+	alpha := c.A
+	if alpha == 0 {
+		alpha = 255
+	}
+	return [4]byte{sRGBToLinearByte(c.R), sRGBToLinearByte(c.G), sRGBToLinearByte(c.B), alpha}
+}
+
+// architecturalMaterial is the one material every baked mesh uses; color
+// comes from COLOR_0.
+var architecturalMaterial = gltfMaterial{
+	Name: "architectural",
+	PBRMetallicRoughness: gltfPBR{
+		MetallicFactor:  0.06,
+		RoughnessFactor: 0.82,
+	},
+}
+
 // EncodeParts writes meshes as one binary glTF 2.0 model, a node each.
 // Mesh positions are east, north, up (Z up); glTF is Y up, so they are
 // written as x = east, y = up, z = -north (south). Vertex colors are
@@ -247,16 +267,8 @@ func EncodeParts(parts []Part, generator, copyright, sceneName string, extras ma
 			Generator: generator,
 			Copyright: copyright,
 		},
-		Scene: 0,
-		Materials: []gltfMaterial{
-			{
-				Name: "architectural",
-				PBRMetallicRoughness: gltfPBR{
-					MetallicFactor:  0.06,
-					RoughnessFactor: 0.82,
-				},
-			},
-		},
+		Scene:     0,
+		Materials: []gltfMaterial{architecturalMaterial},
 	}
 
 	var binBuf bytes.Buffer
@@ -311,16 +323,8 @@ func EncodeParts(parts []Part, generator, copyright, sceneName string, extras ma
 
 		colOff := binBuf.Len()
 		for _, v := range part.Mesh.Vertices {
-			alpha := v.Color.A
-			if alpha == 0 {
-				alpha = 255
-			}
-			binBuf.Write([]byte{
-				sRGBToLinearByte(v.Color.R),
-				sRGBToLinearByte(v.Color.G),
-				sRGBToLinearByte(v.Color.B),
-				alpha,
-			})
+			c := linearVertexColor(v.Color)
+			binBuf.Write(c[:])
 		}
 		colLen := binBuf.Len() - colOff
 		padBin4()
@@ -399,6 +403,13 @@ func EncodeParts(parts []Part, generator, copyright, sceneName string, extras ma
 	doc.Scenes = []gltfScene{{Name: sceneName, Nodes: nodeIndices, Extras: extras}}
 	doc.Buffers = []gltfBuffer{{ByteLength: binBuf.Len()}}
 
+	return encodeGLBContainer(doc, binBuf.Bytes())
+}
+
+// encodeGLBContainer writes a glTF document and its binary buffer as a glb:
+// a JSON chunk padded with spaces and a BIN chunk padded with zeros, each to
+// a multiple of 4 bytes.
+func encodeGLBContainer(doc any, bin []byte) ([]byte, error) {
 	jsonBytes, err := json.Marshal(doc)
 	if err != nil {
 		return nil, err
@@ -406,8 +417,9 @@ func EncodeParts(parts []Part, generator, copyright, sceneName string, extras ma
 	for len(jsonBytes)%4 != 0 {
 		jsonBytes = append(jsonBytes, ' ')
 	}
+	binPad := (4 - len(bin)%4) % 4
 
-	totalLen := 12 + 8 + len(jsonBytes) + 8 + binBuf.Len()
+	totalLen := 12 + 8 + len(jsonBytes) + 8 + len(bin) + binPad
 	var glb bytes.Buffer
 	glb.Grow(totalLen)
 	_ = binary.Write(&glb, binary.LittleEndian, uint32(0x46546C67)) // "glTF"
@@ -416,9 +428,10 @@ func EncodeParts(parts []Part, generator, copyright, sceneName string, extras ma
 	_ = binary.Write(&glb, binary.LittleEndian, uint32(len(jsonBytes)))
 	_ = binary.Write(&glb, binary.LittleEndian, uint32(0x4E4F534A)) // "JSON"
 	glb.Write(jsonBytes)
-	_ = binary.Write(&glb, binary.LittleEndian, uint32(binBuf.Len()))
+	_ = binary.Write(&glb, binary.LittleEndian, uint32(len(bin)+binPad))
 	_ = binary.Write(&glb, binary.LittleEndian, uint32(0x004E4942)) // "BIN\0"
-	glb.Write(binBuf.Bytes())
+	glb.Write(bin)
+	glb.Write(make([]byte, binPad))
 	return glb.Bytes(), nil
 }
 
