@@ -111,6 +111,9 @@ func (l *Loader) Cached(src Source, id ID) (image.Image, bool) {
 // Fetch returns the tile from memory, disk, or the source. Concurrent
 // calls for the same tile share one fetch; canceling ctx abandons the
 // wait, and the fetch itself stops only when no caller still wants it.
+// A source that calls Fetch on this same Loader from inside its own fetch
+// has the tile fetched in the slot that fetch holds, unshared, and
+// canceled with ctx.
 func (l *Loader) Fetch(ctx context.Context, src Source, id ID) (image.Image, error) {
 	if !Fetchable(src) {
 		return nil, ErrNoSource
@@ -124,17 +127,26 @@ func (l *Loader) Fetch(ctx context.Context, src Source, id ID) (image.Image, err
 			return img, nil
 		}
 	}
+	if ctx.Value(slotKey{}) == any(l) {
+		// Asked for from inside one of this Loader's slots: the fetch is
+		// part of the one that holds the slot, and is done here, in it.
+		// Waiting on a shared download would wait on one that may itself
+		// be waiting for this slot, and a download left to run on its own
+		// would outlive the slot it counts against.
+		l.mu.Unlock()
+		img, expires, err := l.load(ctx, src, id)
+		if err == nil {
+			l.mu.Lock()
+			l.remember(k, img, expires)
+			l.mu.Unlock()
+		}
+		return img, err
+	}
 	d, ok := l.inflight[k]
 	if ok {
 		d.waiters++
 	} else {
-		base := context.Background()
-		if ctx.Value(slotKey{}) == any(l) {
-			// Asked for from inside one of this Loader's slots: the
-			// download is part of that fetch and takes no slot of its own.
-			base = context.WithValue(base, slotKey{}, l)
-		}
-		dctx, cancel := context.WithCancel(base)
+		dctx, cancel := context.WithCancel(context.Background())
 		d = &download{waiters: 1, cancel: cancel, done: make(chan struct{})}
 		l.inflight[k] = d
 		go l.run(dctx, d, k, src, id)
@@ -171,15 +183,23 @@ func (l *Loader) run(ctx context.Context, d *download, k cacheKey, src Source, i
 		release()
 	}
 	l.mu.Lock()
-	if err == nil && l.mem != nil {
-		l.mem.put(k, img)
-		l.mem.entries[k].Value.(*lruEntry).expires = expires
+	if err == nil {
+		l.remember(k, img, expires)
 	}
 	delete(l.inflight, k)
 	d.img, d.err = img, err
 	l.mu.Unlock()
 	d.cancel()
 	close(d.done)
+}
+
+// remember puts a fetched tile in the memory cache. The caller holds l.mu.
+func (l *Loader) remember(k cacheKey, img image.Image, expires time.Time) {
+	if l.mem == nil {
+		return
+	}
+	l.mem.put(k, img)
+	l.mem.entries[k].Value.(*lruEntry).expires = expires
 }
 
 func (l *Loader) diskPath(src Source, id ID) string {

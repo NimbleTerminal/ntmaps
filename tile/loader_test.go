@@ -349,3 +349,92 @@ func TestLoaderCachesAnySource(t *testing.T) {
 		t.Fatalf("nil source: got %v, want ErrNoSource", err)
 	}
 }
+
+type reentrantSource struct {
+	name string
+	f    func(ctx context.Context, id ID) (image.Image, error)
+}
+
+func (s reentrantSource) Info() Info { return Info{Name: s.name} }
+func (s reentrantSource) Tile(ctx context.Context, id ID) (image.Image, error) {
+	return s.f(ctx, id)
+}
+
+// A source holding the only slot asks the same Loader for a tile that
+// another caller's fetch is already waiting for that slot to get. It is
+// fetched in the held slot; joining the waiting fetch would wait forever.
+func TestFetchFromInsideASlotDoesNotJoinAQueuedFetch(t *testing.T) {
+	l := NewLoader(Options{Concurrency: 1, MemoryCap: -1})
+	id := ID{Z: 1}
+	px := image.NewRGBA(image.Rect(0, 0, 1, 1))
+	inner := reentrantSource{"inner", func(context.Context, ID) (image.Image, error) { return px, nil }}
+	entered, proceed := make(chan struct{}), make(chan struct{})
+	outer := reentrantSource{"outer", func(ctx context.Context, id ID) (image.Image, error) {
+		close(entered)
+		<-proceed
+		return l.Fetch(ctx, inner, id)
+	}}
+	done := make(chan error, 2)
+	go func() { _, err := l.Fetch(context.Background(), outer, id); done <- err }()
+	<-entered
+	go func() { _, err := l.Fetch(context.Background(), inner, id); done <- err }()
+	// Let the direct fetch of inner get in flight, waiting for the slot.
+	for {
+		l.mu.Lock()
+		n := len(l.inflight)
+		l.mu.Unlock()
+		if n == 2 {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	close(proceed)
+	for range 2 {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the slot's holder waits on a fetch that waits for its slot")
+		}
+	}
+}
+
+// A fetch made from inside a slot counts against that slot for as long as
+// it runs: when the caller that wanted the outer tile leaves, the slot is
+// not free for another fetch until the inner one has ended.
+func TestFetchFromInsideASlotHoldsItUntilDone(t *testing.T) {
+	l := NewLoader(Options{Concurrency: 1, MemoryCap: -1})
+	id := ID{Z: 1}
+	px := image.NewRGBA(image.Rect(0, 0, 1, 1))
+	block := make(chan struct{})
+	innerStarted, otherStarted := make(chan struct{}), make(chan struct{})
+	inner := reentrantSource{"inner", func(context.Context, ID) (image.Image, error) {
+		close(innerStarted)
+		<-block
+		return px, nil
+	}}
+	other := reentrantSource{"other", func(context.Context, ID) (image.Image, error) {
+		close(otherStarted)
+		return px, nil
+	}}
+	outer := reentrantSource{"outer", func(ctx context.Context, id ID) (image.Image, error) { return l.Fetch(ctx, inner, id) }}
+	ctx, cancel := context.WithCancel(context.Background())
+	outerDone := make(chan struct{})
+	go func() { l.Fetch(ctx, outer, id); close(outerDone) }()
+	<-innerStarted
+	cancel()
+	<-outerDone
+	otherDone := make(chan error, 1)
+	go func() { _, err := l.Fetch(context.Background(), other, id); otherDone <- err }()
+	select {
+	case <-otherStarted:
+		t.Fatal("a second source fetch ran beside the first with Concurrency 1")
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(block)
+	if err := <-otherDone; err != nil {
+		t.Fatal(err)
+	}
+}
