@@ -213,7 +213,7 @@ tasks:
         cmd: node scripts/smoke-demo.mjs {{.ITEM}}
 
   serve-wasm-site:
-    desc: 'Serve at http://localhost:8000/ntmaps/ (use https or localhost: Safari disables the JIT on other http origins, see README)'
+    desc: 'Serve at http://localhost:8000/ntmaps/ (use https or localhost: Safari disables the JIT on other http origins, see the Rendering page of the guide)'
     deps: [build-wasm-site]
     vars:
       SERVE_DIR: /tmp/ntmaps-site
@@ -225,8 +225,35 @@ tasks:
   clean-wasm-site:
     desc: 'Remove generated browser artifacts'
     cmds:
-      - rm -rf web/booba web/ntwebterm web/ghostty-web web/demos
+      - rm -rf web/booba web/ntwebterm web/ghostty-web web/demos web/docs
       - rm -f web/app.wasm web/wasm_exec.js web/LICENSE web/THIRD_PARTY_NOTICES.md
+
+###############################################################################
+# The guide: a Hugo site in docs/hugo, published at /docs/ of the Pages site.
+# Its theme, hugo-book, is a git submodule (git submodule update --init).
+
+  build-site:
+    desc: 'Build the demo site with the guide at its /docs/, as Pages serves them (needs hugo, extended)'
+    cmds:
+      - task: build-wasm-site
+      - task: docs:hugo:build
+        vars: {CLI_ARGS: --destination ../../web/docs}
+
+  docs:hugo:serve:
+    desc: 'Serve the guide while editing it (needs hugo, extended, and the theme submodule)'
+    dir: docs/hugo
+    cmds: [hugo serve]
+
+  docs:hugo:build:
+    desc: 'Build the guide into docs/hugo/public (pass hugo flags after --)'
+    dir: docs/hugo
+    cmds: ['hugo --minify {{.CLI_ARGS}}']
+
+  docs:clean:
+    desc: 'Remove what the docs tasks generate'
+    cmds: [rm -rf docs/hugo/public docs/hugo/resources web/docs]
+
+###############################################################################
 
   notices:
     desc: 'Regenerate dependency licenses for native and browser demos'

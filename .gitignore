@@ -11,3 +11,6 @@ web/ghostty-web/
 web/demos/
 web/LICENSE
 web/THIRD_PARTY_NOTICES.md
+
+# The guide built into the demo site (task build-site)
+web/docs/

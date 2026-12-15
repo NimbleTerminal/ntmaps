@@ -17,6 +17,8 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v7
+        with:
+          submodules: true # the hugo-book theme for the guide
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
@@ -32,8 +34,18 @@ jobs:
         uses: go-task/setup-task@v2
       # Validate the exact revision being deployed, including manual runs.
       # task ci also builds the WASM site; only upload it if all checks pass.
+      - name: Set up Hugo
+        uses: peaceiris/actions-hugo@v3
+        with:
+          hugo-version: '0.167.0'
+          extended: true
       - name: Run CI checks and build site
         run: task ci
+      # The guide, at /docs/ of the site that task ci just built.
+      - name: Build the guide
+        run: |
+          task docs:hugo:build -- --destination ../../web/docs
+          test -s web/docs/index.html
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
