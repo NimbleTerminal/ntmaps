@@ -39,7 +39,9 @@ import (
 	picture "nimbleterminal.dev/ntpicture"
 )
 
-// streamMsg is the tick on which the tileset follows the camera.
+// streamMsg is the tick on which the tileset is due to follow the camera:
+// it does at the end of the cycle if the widget is idle, and when the frame
+// under way has been shown if not.
 type streamMsg struct{}
 
 func streamTick() tea.Cmd {
@@ -91,12 +93,28 @@ type model struct {
 	// made; zero until there is one.
 	frameWidth  atomic.Int64
 	frameHeight atomic.Int64
+	// target is the camera the input aims at, and shown the one the widget
+	// was last given, on its way there (motion.go). lastPush is when it was
+	// given, zero at rest; followDue says the tileset is to follow the
+	// camera when the widget next comes idle, and lastFollow when it last
+	// did. now is the clock, a test's own when it has one.
+	target, shown        nt3d.Camera
+	lastPush, lastFollow time.Time
+	followDue, quitting  bool
+	pushes               int // cameras given to the widget in all
+	now                  func() time.Time
+	// The widget's size in cells, and a drag of the mouse over it.
+	viewWidth, viewHeight int
+	drag, dragged         bool
+	dragX, dragY          int
 	// trace is nil unless -trace is given. followTime is how long the
-	// tileset's updates took in the cycle under way, and traceCam the camera
-	// as the cycle before left it.
+	// tileset's updates took in the cycle under way, pushed whether the
+	// widget was given a camera in it, and traceCam the target camera as the
+	// cycle before left it.
 	trace      *tiles3d.Trace
 	followTime time.Duration
 	followed   bool
+	pushed     bool
 	traceCam   nt3d.Camera
 }
 
@@ -132,6 +150,9 @@ func newModel(ctx context.Context, cancel context.CancelFunc, scene *nt3d.Scene,
 		styleIdx:    -1,
 		terrainGrid: 32,
 		geoURL:      demorun.GeoURL(),
+		now:         time.Now,
+		viewWidth:   90,
+		viewHeight:  26,
 	}
 	m.applyGroundScene()
 	m.widget = nt3dwidget.New(
@@ -147,6 +168,8 @@ func newModel(ctx context.Context, cancel context.CancelFunc, scene *nt3d.Scene,
 			m.frameHeight.Store(int64(f.Height))
 		}),
 	)
+	m.shown = m.widget.Camera()
+	m.target = m.shown
 	return m
 }
 
@@ -337,8 +360,10 @@ func (m *model) viewport() (width, height int) {
 	return max(320, m.width*9), max(240, m.height*18)
 }
 
-// follow makes the scene show what the camera needs now, and reports whether
-// what is shown or loading changed.
+// follow makes the scene show what the widget's camera needs now, and
+// reports whether what is shown or loading changed. It changes the scene, so
+// but for a threshold the user just set it is called from advance alone,
+// between frames.
 func (m *model) follow() bool {
 	width, height := m.viewport()
 	var began time.Time
@@ -382,7 +407,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.update(msg)
 	}
 	began := time.Now()
-	m.followTime, m.followed = 0, false
+	m.followTime, m.followed, m.pushed = 0, false, false
 	next, cmd := m.update(msg)
 	cause, detail := traceCause(msg)
 	shown := cause == "presented" || (cause == "rendered" && m.widget.RenderMode() == nt3d.Wireframe)
@@ -390,12 +415,16 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return next, cmd
 }
 
-// traceCycle records a cycle that took cycle, for cause.
+// traceCycle records a cycle that took cycle, for cause. The camera it
+// records is the target, which the input moves, with how far behind it the
+// widget's camera is.
 func (m *model) traceCycle(cause, detail string, cycle, render time.Duration, shown bool) {
-	cam := m.widget.Camera()
+	cam := m.target
+	lagDegrees, lagZoom, lagPosition := cameraLag(m.widget.Camera(), cam)
 	m.trace.Frame(tiles3d.FrameSample{
 		Cause: cause, Detail: detail, Cycle: cycle, Update: m.followTime, Followed: m.followed,
 		Render: render, Shown: shown, Moved: cam != m.traceCam,
+		Pushed: m.pushed, LagDegrees: lagDegrees, LagZoom: lagZoom, LagPosition: lagPosition,
 		Distance: cam.Distance, Azimuth: cam.Azimuth, Elevation: cam.Elevation, Origin: cam.Origin,
 		MaxSSE: m.tiles.MaxScreenSpaceError(), Stats: m.tiles.Stats(),
 	})
@@ -440,18 +469,26 @@ func traceCause(msg tea.Msg) (cause, detail string) {
 	return "other", name
 }
 
+// update handles a message and then, in advance, gives the widget what it
+// is ready for.
 func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	m.syncCamera()
+	_, cmd := m.handle(msg)
+	return m, tea.Batch(cmd, m.advance())
+}
+
+func (m *model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = v.Width, v.Height
+		m.viewWidth, m.viewHeight = max(1, v.Width), max(3, v.Height-4)
 		return m, m.widget.SetSize(v.Width, max(3, v.Height-4))
 
 	case streamMsg:
-		// The tileset follows the camera on every tick; the picture is
-		// drawn again only when what it shows changed.
-		if m.follow() {
-			return m, tea.Batch(m.widget.Refresh(), streamTick())
-		}
+		// The tileset is due to follow the camera on every tick; advance
+		// sees to it, and the picture is drawn again only when what it
+		// shows changed.
+		m.followDue = true
 		return m, streamTick()
 
 	case groundLoadedMsg:
@@ -485,18 +522,16 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.syncGround()
 
 	case tea.MouseMsg:
-		if wheel, ok := v.(tea.MouseWheelMsg); ok && wheel.Button != tea.MouseWheelUp && wheel.Button != tea.MouseWheelDown {
-			return m, nil
-		}
-		_, cmd := m.widget.Update(msg)
-		return m, cmd
+		return m, m.mouse(v)
 
 	case tea.KeyPressMsg:
-		c := m.widget.Camera()
+		// A key moves the target by a whole step; the picture glides there.
+		c := m.target
 		switch v.String() {
 		case "q", "ctrl+c":
 			m.stopGroundLoads()
 			m.cancel()
+			m.quitting = true
 			return m, tea.Sequence(m.widget.Dispose(), tea.Quit)
 		case "m":
 			m.showGround = !m.showGround
@@ -507,22 +542,28 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.toggleTerrain()
 		case "left", "h":
 			c.Azimuth -= 5
-			return m, m.widget.SetCamera(c)
+			m.aim(c)
+			return m, nil
 		case "right", "l":
 			c.Azimuth += 5
-			return m, m.widget.SetCamera(c)
+			m.aim(c)
+			return m, nil
 		case "up", "k":
 			c.Elevation = min(maxElevation, c.Elevation+5)
-			return m, m.widget.SetCamera(c)
+			m.aim(c)
+			return m, nil
 		case "down", "j":
 			c.Elevation = max(-maxElevation, c.Elevation-5)
-			return m, m.widget.SetCamera(c)
+			m.aim(c)
+			return m, nil
 		case "+", "=":
-			c.Distance = max(2, c.Distance*0.85)
-			return m, m.widget.SetCamera(c)
+			c.Distance = max(minDistance, c.Distance*0.85)
+			m.aim(c)
+			return m, nil
 		case "-", "_":
-			c.Distance = min(50_000, c.Distance/0.85)
-			return m, m.widget.SetCamera(c)
+			c.Distance = min(maxDistance, c.Distance/0.85)
+			m.aim(c)
+			return m, nil
 		case "w", "a", "s", "d", "e", "f":
 			step := max(2.0, c.Distance*0.08)
 			az := c.Azimuth * math.Pi / 180
@@ -546,7 +587,8 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case "f":
 				c.Origin[2] -= step * 0.6
 			}
-			return m, m.widget.SetCamera(c)
+			m.aim(c)
+			return m, nil
 		case "[":
 			m.tiles.SetMaxScreenSpaceError(max(1, m.tiles.MaxScreenSpaceError()*0.5))
 			return m, m.retarget()
@@ -554,7 +596,18 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.tiles.SetMaxScreenSpaceError(min(512, m.tiles.MaxScreenSpaceError()*2))
 			return m, m.retarget()
 		case "0":
-			return m, m.widget.SetCamera(m.initialCam)
+			m.aim(m.initialCam)
+			return m, nil
+		case "o":
+			// The widget's own key, taken here so that the projection goes
+			// to it with the next camera and not under a frame being drawn.
+			if c.Projection == nt3d.Orthographic {
+				c.Projection = nt3d.Perspective
+			} else {
+				c.Projection = nt3d.Orthographic
+			}
+			m.aim(c)
+			return m, nil
 		case "t":
 			next := nt3d.Software
 			switch m.widget.RequestedRenderMode() {
@@ -567,7 +620,7 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "r", "c":
 			// The widget's turning and fitting keys are not passed on: a
 			// stray key should not set the camera turning, and 0 is this
-			// viewer's way home. Its g (glyphs) and o (projection) are.
+			// viewer's way home. Its g (glyphs) is.
 			return m, nil
 		}
 	}
@@ -725,10 +778,11 @@ func exportSample(dir string) error {
 }
 
 func run() (err error) {
-	defaultMedium := "direct"
-	if runtime.GOOS == "js" {
-		defaultMedium = "shm"
-	}
+	// Shared memory is asked for by default: ntpicture probes the terminal for
+	// it at the start of a session and sends pictures directly instead when
+	// the terminal does not answer that it can read the buffer, as one on
+	// another machine cannot.
+	defaultMedium := "shm"
 	geoURLFlag := flag.String("geo-url", demorun.GeoURL(), "NTCloud geo service root (ending in /v1/geo)")
 	tilesetFlag := flag.String("tileset", "", "path or URL to a 3D Tiles 1.1 tileset.json or directory (empty uses bundled Stamford sample)")
 	tilesetIDFlag := flag.String("tileset-id", "", "NTCloud 3D Tileset identifier (<geo-url>/3dtiles/<id>/tileset.json)")
@@ -742,13 +796,15 @@ func run() (err error) {
 	terrainGridFlag := flag.Int("terrain-grid", 32, "terrain mesh subdivisions per side when -dem is set (1..256)")
 	sseFlag := flag.Float64("sse", 16, "maximum screen-space error in pixels before LOD refinement")
 	rendererFlag := flag.String("renderer", "gpu", "renderer: gpu, software, or wireframe")
-	mediumFlag := flag.String("medium", defaultMedium, "Kitty transport: direct or shm")
+	mediumFlag := flag.String("medium", defaultMedium, "Kitty transport: shm (falls back to direct when the terminal cannot read shared memory) or direct")
 	snapshotFlag := flag.String("snapshot", "", "render a 1280x720 PNG after loading selected tiles and exit")
 	distanceFlag := flag.Float64("distance", 0, "optional initial camera distance in meters (0 fits the root tile)")
 	azimuthFlag := flag.Float64("azimuth", defaultAzimuth, "initial camera azimuth in degrees")
 	elevationFlag := flag.Float64("elevation", defaultElevation, fmt.Sprintf("initial camera elevation in degrees (clamped to ±%d)", maxElevation))
 	focusFlag := flag.String("focus", "", "lat,lon in decimal degrees: open the tileset over this place, for a tileset whose root covers the world")
 	groundExtentFlag := flag.Float64("ground-extent", 2000, fmt.Sprintf("half-width in meters of the ground square around -focus (at most %g)", tiles3d.MaxGroundExtent))
+	splatBudgetFlag := flag.Int("splat-budget", 0, "most Gaussian splats drawn at once: past it whole tiles are left at a coarser level, for a cheaper frame (0 sets no budget)")
+	workersFlag := flag.Int("workers", 0, "tiles fetched and decoded at once (0 is nt3d's default, 4)")
 	traceFlag := flag.String("trace", "", "write a diagnostic trace of fetches, tiles and frames to this file as newline-delimited JSON, with a summary on stderr at exit and in <file>.summary.txt")
 	exportFlag := flag.String("export-sample", "", "write the bundled Stamford 3D Tiles 1.1 sample tree to this directory and exit")
 	flag.Parse()
@@ -768,6 +824,9 @@ func run() (err error) {
 	}
 	if err := checkGroundExtent(*groundExtentFlag); err != nil {
 		return err
+	}
+	if *splatBudgetFlag < 0 || *workersFlag < 0 {
+		return fmt.Errorf("-splat-budget and -workers must be 0 or more")
 	}
 	focus := *focusFlag != ""
 	var focusLat, focusLon float64
@@ -817,7 +876,7 @@ func run() (err error) {
 	// command line is drawn around the middle of its root's bounds.
 	fetcher, rootURI := nt3dtiles3d.FS(tiles3d.SampleFS()), "tileset.json"
 	label := "Stamford 3D Tiles (bundled)"
-	opts := nt3dtiles3dscene.Options{Frame: tiles3d.SampleFrame(), MaxScreenSpaceError: *sseFlag}
+	opts := nt3dtiles3dscene.Options{Frame: tiles3d.SampleFrame(), MaxScreenSpaceError: *sseFlag, SplatBudget: *splatBudgetFlag, Workers: *workersFlag}
 	switch {
 	case *tilesetIDFlag != "":
 		targetURL, err := tiles3d.NTCloudTilesetURL(*geoURLFlag, *tilesetIDFlag)
@@ -868,6 +927,11 @@ func run() (err error) {
 	}
 
 	scene := nt3d.NewScene()
+	if opts.SplatBudget > 0 {
+		// The tileset keeps the selection within the budget, and the scene
+		// the frame.
+		scene.SetSplatBudget(opts.SplatBudget)
+	}
 	tiles, err := nt3dtiles3dscene.Open(ctx, scene, fetcher, rootURI, opts)
 	if err != nil {
 		return err
@@ -907,7 +971,7 @@ func run() (err error) {
 	m.applyGroundScene()
 
 	m.initialCam = flagCamera(m.widget.Camera(), *distanceFlag, *azimuthFlag, *elevationFlag)
-	m.widget.SetCamera(m.initialCam)
+	m.setCameraNow(m.initialCam)
 
 	if *snapshotFlag != "" {
 		if err := snapshotSettle(ctx, m); err != nil {

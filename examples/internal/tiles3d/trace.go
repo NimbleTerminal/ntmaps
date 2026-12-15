@@ -115,11 +115,21 @@ type TraceFrame struct {
 	RenderMs  float64 `json:"render_ms"`
 	Shown     bool    `json:"shown"`
 	PresentMs float64 `json:"present_ms,omitempty"`
-	// Moved says the camera changed in this cycle, Moving that it had within
-	// the last quarter second.
+	// The camera recorded is the one the input aims at. Moved says it
+	// changed in this cycle, Moving that it, or the camera the picture is
+	// drawn from, had within the last quarter second.
 	Moved    bool    `json:"moved"`
 	Moving   bool    `json:"moving"`
 	Distance float64 `json:"distance"`
+	// Pushed says the renderer was given a camera in this cycle: a viewer
+	// that eases its picture toward the camera aimed at hands one over
+	// between frames. The lags are how far the camera drawn from is behind
+	// the one aimed at as the cycle ends: degrees of turn and tilt, percent
+	// of the distance, and meters of the point looked at.
+	Pushed      bool    `json:"pushed,omitempty"`
+	LagDegrees  float64 `json:"lag_degrees,omitempty"`
+	LagZoomPct  float64 `json:"lag_zoom_pct,omitempty"`
+	LagPosition float64 `json:"lag_position,omitempty"`
 	// How far the camera went in this cycle, when it Moved: degrees turned,
 	// the distance's ratio to the one before, and meters its origin flew.
 	Azimuth       float64 `json:"azimuth"`
@@ -152,12 +162,19 @@ type FrameSample struct {
 	Followed      bool
 	Render        time.Duration
 	Shown, Moved  bool
-	Distance      float64
-	Azimuth       float64
-	Elevation     float64
-	Origin        [3]float64
-	MaxSSE        float64
-	Stats         nt3dtiles3dscene.Stats
+	// Distance, Azimuth, Elevation and Origin are the camera the input aims
+	// at. A viewer whose picture follows it by steps of its own says with
+	// Pushed that the renderer was given a camera, and with the lags how far
+	// that camera is behind: degrees, the absolute logarithm of the
+	// distances' ratio, and the distance between the points looked at.
+	Pushed                           bool
+	LagDegrees, LagZoom, LagPosition float64
+	Distance                         float64
+	Azimuth                          float64
+	Elevation                        float64
+	Origin                           [3]float64
+	MaxSSE                           float64
+	Stats                            nt3dtiles3dscene.Stats
 }
 
 // movingFor is how long after a change the camera counts as moving.
@@ -317,6 +334,7 @@ func (tr *Trace) Frame(s FrameSample) {
 		Selected: st.Selected, Loading: st.Loading, Resident: st.Resident, ResidentBytes: st.ResidentBytes,
 		SplatsSelected: st.SplatsSelected, SplatsResident: st.SplatsResident, Evictions: st.Evictions, Failed: st.Failed,
 		SSE: st.ScreenSpaceError, SSEMax: s.MaxSSE,
+		Pushed: s.Pushed, LagDegrees: round3(s.LagDegrees), LagZoomPct: round3(100 * math.Expm1(s.LagZoom)), LagPosition: round3(s.LagPosition),
 	}
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
@@ -333,8 +351,10 @@ func (tr *Trace) Frame(s FrameSample) {
 	f.DSplatsResident = st.SplatsResident - tr.prev.SplatsResident
 	f.DSelected = st.Selected - tr.prev.Selected
 	at := pose{s.Azimuth, s.Elevation, s.Distance, s.Origin}
-	if s.Moved {
+	if s.Moved || s.Pushed {
 		tr.lastMove, tr.everMoved = now, true
+	}
+	if s.Moved {
 		if was := tr.prevPose; tr.hasFrame {
 			f.DAzimuth = round3(math.Remainder(at.azimuth-was.azimuth, 360))
 			f.DElevation = round3(at.elevation - was.elevation)
@@ -778,12 +798,15 @@ func (tr *Trace) summarize(length float64) string {
 // motion says how the camera moved: how often an input moved it and by how
 // much, how many of those steps reached the screen, and which of the two
 // set the pace. render and present are the medians of a frame's two stages.
+// For a viewer that eases its picture toward the camera aimed at it also
+// says how far behind the picture ran.
 func motion(frames []TraceFrame, render, present float64) string {
 	var b strings.Builder
 	p := func(format string, args ...any) { fmt.Fprintf(&b, format, args...) }
 	var movingMs float64
-	var steps, shown, rendered, loading int
+	var steps, shown, rendered, loading, pushes int
 	var between, turn, tilt, zoom, fly, flyOfDistance, updates []float64
+	var lagTurn, lagZoom, lagFly []float64
 	byCause := map[string]int{}
 	lastStep := -1.0
 	for i := range frames {
@@ -800,6 +823,18 @@ func motion(frames []TraceFrame, render, present float64) string {
 		}
 		if f.Followed {
 			updates = append(updates, f.UpdateMs)
+		}
+		if f.Pushed {
+			// What the frame now begun will be behind by.
+			pushes++
+			for _, lag := range []struct {
+				to *[]float64
+				by float64
+			}{{&lagTurn, f.LagDegrees}, {&lagZoom, f.LagZoomPct}, {&lagFly, f.LagPosition}} {
+				if lag.by > 0 {
+					*lag.to = append(*lag.to, lag.by)
+				}
+			}
 		}
 		if !f.Moved {
 			continue
@@ -830,7 +865,7 @@ func motion(frames []TraceFrame, render, present float64) string {
 		}
 	}
 	p("\ncamera motion (a cycle counts as moving for %.0f ms after the camera changed)\n", movingFor)
-	if steps == 0 || movingMs <= 0 {
+	if (steps == 0 && pushes == 0) || movingMs <= 0 {
 		p("  the camera did not move\n")
 		return b.String()
 	}
@@ -863,6 +898,18 @@ func motion(frames []TraceFrame, render, present float64) string {
 	size("zoom", "% of the distance", zoom)
 	size("fly", "meters", fly)
 	size("fly", "% of the distance", flyOfDistance)
+	if pushes > 0 {
+		p("  the picture eases toward the camera aimed at: %d cameras handed to the renderer, between frames (%.1f a second)\n", pushes, float64(pushes)/seconds)
+		lag := func(name, unit string, values []float64) {
+			if d := distribution(values); d.N > 0 {
+				p("  lag: %-13s n %6d  median %8.2f  p95 %8.2f  worst %8.2f  %s\n", name, d.N, d.Median, d.P95, d.Worst, unit)
+			}
+		}
+		// Of the frames that begin behind in each way.
+		lag("turn and tilt", "degrees behind as a frame begins", lagTurn)
+		lag("zoom", "% of the distance", lagZoom)
+		lag("position", "meters", lagFly)
+	}
 	p("  tileset update while moving %v; loading at %d of %d steps\n", distribution(updates), loading, steps)
 	if frame := render + present; frame > 0 {
 		p("  a frame costs %.1f to render and %.1f more to show, so at most %.1f a second can be shown\n", render, present, 1000/frame)
@@ -873,6 +920,14 @@ func motion(frames []TraceFrame, render, present float64) string {
 	case dropped > shown:
 		p("  verdict: limited by dropped frames. More renders were thrown away than shown: a step or a scene change\n"+
 			"  arrives before each render ends, so the picture holds still and then jumps %.1f steps at once.\n", float64(steps)/float64(max(1, shown)))
+	case pushes > 0 && dropped*10 <= rendered:
+		p("  verdict: limited by the frame pipeline, with nothing thrown away. %d of %d renders were shown, each\n"+
+			"  carrying the motion so far, eased toward the camera aimed at: %.1f frames a second, as fast as the\n"+
+			"  render and the terminal take them. A cheaper frame would show more.\n", shown, max(rendered, shown), shownRate)
+	case pushes > 0:
+		p("  verdict: limited by the frame pipeline, and %d of %d renders were thrown away although the camera is\n"+
+			"  handed over between frames: the scene changed under them (the ground, the picture's size, or tiles\n"+
+			"  taken in under a frame that took too long).\n", dropped, rendered)
 	case float64(steps) > 1.25*float64(shown):
 		p("  verdict: limited by the frame pipeline. Steps arrive faster than frames are shown, so each frame shown\n"+
 			"  jumps by %.1f steps on average: the render and the terminal set the pace, not the input.\n", float64(steps)/float64(shown))

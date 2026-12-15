@@ -414,7 +414,10 @@ func TestTiles3DViewTrace(t *testing.T) {
 	if f := frames[0]; f["cause"] != "settle" || f["followed"] != true || f["resident"].(float64) < 1 {
 		t.Errorf("settle: %v", f)
 	}
-	if f := frames[1]; f["cause"] != "key" || f["detail"] != "right" || f["moved"] != true || f["d_azimuth"] != 5.0 || f["followed"] != false {
+	// The key moves the camera aimed at by its whole step; the widget, idle,
+	// is given a camera part of the way there, and the tileset follows it.
+	if f := frames[1]; f["cause"] != "key" || f["detail"] != "right" || f["moved"] != true || f["d_azimuth"] != 5.0 ||
+		f["followed"] != true || f["pushed"] != true || !(f["lag_degrees"].(float64) > 0 && f["lag_degrees"].(float64) < 5) {
 		t.Errorf("key: %v", f)
 	}
 	if f := frames[2]; f["cause"] != "tick" || f["followed"] != true || f["moved"] != false || f["moving"] != true {

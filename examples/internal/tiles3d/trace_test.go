@@ -190,6 +190,29 @@ func TestTraceMotionVerdict(t *testing.T) {
 	if s := motion(stale, 40, 5); !strings.Contains(s, "limited by dropped frames") || !strings.Contains(s, "renders finished while moving: 60, shown 6, dropped as stale 54") {
 		t.Errorf("stale renders:\n%s", s)
 	}
+	// A viewer that hands the camera over between frames has every render
+	// shown, and says how far behind the picture ran.
+	var eased []TraceFrame
+	for i := 0; i < 60; i++ {
+		at := float64(i) * 90
+		eased = append(eased,
+			TraceFrame{T: at, DtMs: 30, Cause: "mouse", Moved: true, Moving: true, DistanceRatio: 1.111},
+			TraceFrame{T: at + 30, DtMs: 30, Cause: "mouse", Moved: true, Moving: true, DistanceRatio: 1.111},
+			TraceFrame{T: at + 60, DtMs: 30, Cause: "rendered", Moving: true},
+			TraceFrame{T: at + 61, Cause: "presented", Moving: true, Shown: true, Pushed: true, LagZoomPct: float64(i%10) + 1})
+	}
+	if s := motion(eased, 40, 5); !strings.Contains(s, "nothing thrown away. 60 of 60 renders were shown") ||
+		!strings.Contains(s, "60 cameras handed to the renderer") || !strings.Contains(s, "lag: zoom") || !strings.Contains(s, "worst    10.00") {
+		t.Errorf("eased frames:\n%s", s)
+	}
+	for i := range eased {
+		if i%8 == 3 {
+			eased[i].Shown = false
+		}
+	}
+	if s := motion(eased, 40, 5); !strings.Contains(s, "30 of 60 renders were thrown away although") {
+		t.Errorf("eased frames, half dropped:\n%s", s)
+	}
 	if s := motion(nil, 0, 0); !strings.Contains(s, "did not move") {
 		t.Errorf("no motion:\n%s", s)
 	}
