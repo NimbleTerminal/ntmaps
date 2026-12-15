@@ -163,3 +163,34 @@ func TestDistrictGLBKeepsCornersAndSaysItsFrame(t *testing.T) {
 		t.Error("encoded an empty district")
 	}
 }
+
+// The sidecar is read by other programs, so every key in it is lower case
+// with underscores, the left-out footprints' among them.
+func TestDistrictSidecarIssueKeys(t *testing.T) {
+	fps := []city.Footprint{
+		{ID: "good", Outer: ringAt(48.8566, 2.3522), Height: 20, HasHeight: true},
+		{ID: "open", Outer: ringAt(48.8570, 2.3530)[:3], Height: 20, HasHeight: true},
+	}
+	d, err := city.BuildDistrict(fps, city.DistrictOptions{Origin: city.Geodetic{Lat: 48.8566, Lon: 2.3522}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Report.Issues) != 1 {
+		t.Fatalf("issues %+v, want the open ring's", d.Report.Issues)
+	}
+	_, sidecar, err := EncodeDistrict(d, DistrictMeta{Name: "keys"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Report struct {
+			Issues []map[string]string `json:"issues"`
+		} `json:"report"`
+	}
+	if err := json.Unmarshal(sidecar, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Report.Issues) != 1 || doc.Report.Issues[0]["id"] != "open" || doc.Report.Issues[0]["reason"] == "" || len(doc.Report.Issues[0]) != 2 {
+		t.Errorf("sidecar issues %v, want one with the keys id and reason", doc.Report.Issues)
+	}
+}

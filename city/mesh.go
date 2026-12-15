@@ -26,7 +26,13 @@ type Volume struct {
 	Height    Height
 	Mesh      Mesh
 }
-type Issue struct{ ID, Reason string }
+
+// Issue is a building or footprint that was left out, and why. Its JSON
+// keys are part of the district sidecar format.
+type Issue struct {
+	ID     string `json:"id"`
+	Reason string `json:"reason"`
+}
 type Stats struct{ Recorded, Levels, Default, Superseded int }
 type Scene struct {
 	Projection  Projection
