@@ -27,7 +27,9 @@
 #
 # Row keys: id, type (building or building_part), building_id (null for a
 # building), height, min_height, num_floors, is_underground, has_parts,
-# subtype, class, sources (distinct dataset names), geometry (GeoJSON).
+# subtype, class, name (the primary one), sources (distinct dataset names),
+# outline_source (the dataset of the feature itself), height_source (the
+# dataset its height is from, when it is another), geometry (GeoJSON).
 # building_part has no has_parts, subtype or class column: they are null.
 #
 # Environment:
@@ -173,8 +175,12 @@ cell_sql() {
 	local where="b.bbox.xmin < $lon1 AND b.bbox.xmax >= $lon AND b.bbox.ymin < $lat1 AND b.bbox.ymax >= $lat
         AND (b.bbox.xmin + b.bbox.xmax) / 2 >= $lon AND (b.bbox.xmin + b.bbox.xmax) / 2 < $lon1
         AND (b.bbox.ymin + b.bbox.ymax) / 2 >= $lat AND (b.bbox.ymin + b.bbox.ymax) / 2 < $lat1"
-	local common="b.height, b.min_height, b.num_floors, b.is_underground,
+	# A source with no property is the whole feature's; one with a property is
+	# that property's alone.
+	local common="b.names.primary AS name, b.height, b.min_height, b.num_floors, b.is_underground,
       list_distinct(list_transform(b.sources, lambda s: s.dataset)) AS sources,
+      list_filter(b.sources, lambda s: coalesce(s.property, '') = '')[1].dataset AS outline_source,
+      list_filter(b.sources, lambda s: s.property = '/properties/height')[1].dataset AS height_source,
       ST_AsGeoJSON(b.geometry)::JSON AS geometry"
 	local setup="INSTALL spatial; LOAD spatial;"
 	case $base in

@@ -2,11 +2,20 @@
 
 ## Unreleased
 
-- `ntmaps-buildings` and `city/worldtiles` continue the overview up to the
-  root: levels 0 to 3 are no longer empty, so buildings stay in view however
-  far out the camera goes. Levels 4 to 15 are unchanged, and so is the bake
-  version. To add the new levels to a v0.7.0 dataset without baking a cell,
-  run the same bake again or use `-tileset-only`.
+- Click a building in `tiles3dview` to see its name, use, height and where
+  they come from. `ntmaps-buildings` now writes a row for every building
+  into each tile with a mesh (`EXT_mesh_features` and
+  `EXT_structural_metadata`), which any 3D Tiles reader can look up. See
+  [Building features](city/README.md#building-features).
+- `scripts/overture-extract.sh` also writes `name`, `outline_source` and
+  `height_source`. Extract again to bake names; older extracts still bake.
+- The overview of a buildings dataset goes up to the root: levels 0 to 3 are
+  no longer empty, so buildings stay in view however far out the camera goes.
+- The bake version is now 5. Rebake `ntmaps-buildings` datasets of v0.7.0
+  into a new output directory.
+- `city/bake` adds `EncodeTileFeatures` and `EncodeQuantizedTileFeatures` for
+  meshes whose vertices belong to features, and `DistrictCell.Footprint`
+  says which footprint each vertex of a district is of.
 
 ## v0.7.0 (2026-12-15)
 

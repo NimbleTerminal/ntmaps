@@ -30,15 +30,17 @@ type quantizedNode struct {
 }
 
 type quantizedAttributes struct {
-	Position int `json:"POSITION"`
-	Normal   int `json:"NORMAL"`
-	Color    int `json:"COLOR_0"`
+	Position int  `json:"POSITION"`
+	Normal   int  `json:"NORMAL"`
+	Color    int  `json:"COLOR_0"`
+	Feature  *int `json:"_FEATURE_ID_0,omitempty"`
 }
 
 type quantizedPrimitive struct {
 	Attributes quantizedAttributes `json:"attributes"`
 	Indices    int                 `json:"indices"`
 	Material   int                 `json:"material"`
+	Extensions map[string]any      `json:"extensions,omitempty"`
 }
 
 type quantizedMesh struct {
@@ -80,13 +82,23 @@ type quantizedAccessor struct {
 // matrix, and under it the node "tile". KHR_mesh_quantization is used and
 // required.
 func EncodeQuantizedTile(m city.Mesh, origin city.Geodetic, generator, copyright string) ([]byte, error) {
+	return EncodeQuantizedTileFeatures(m, nil, origin, generator, copyright)
+}
+
+// EncodeQuantizedTileFeatures is EncodeQuantizedTile for a mesh whose
+// vertices belong to features, which a reader can pick and look up: see
+// Features. With nil features the glb is EncodeQuantizedTile's.
+func EncodeQuantizedTileFeatures(m city.Mesh, features *Features, origin city.Geodetic, generator, copyright string) ([]byte, error) {
 	if err := checkQuantizedMesh(m); err != nil {
 		return nil, err
 	}
 	if !origin.Valid() {
 		return nil, fmt.Errorf("bake: quantized tile: invalid origin %+v", origin)
 	}
-	return encodeTileParts(&m, nil, origin, generator, copyright)
+	if err := features.check(len(m.Vertices)); err != nil {
+		return nil, fmt.Errorf("bake: quantized tile: %w", err)
+	}
+	return encodeTileParts(&m, features, nil, origin, generator, copyright)
 }
 
 // addQuantizedMesh adds m, which checkQuantizedMesh has passed, to doc as

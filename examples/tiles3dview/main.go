@@ -71,6 +71,7 @@ type model struct {
 	label       string
 	initialCam  nt3d.Camera
 	lastErr     error
+	picked      string // what was last clicked, "" for nothing
 	width       int
 	height      int
 	tileLoader  *tile.Loader
@@ -524,6 +525,10 @@ func (m *model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.MouseMsg:
 		return m, m.mouse(v)
 
+	case nt3dwidget.PickMsg:
+		m.picked = m.describe(v.Hit)
+		return m, nil
+
 	case tea.KeyPressMsg:
 		// A key moves the target by a whole step; the picture glides there.
 		c := m.target
@@ -628,6 +633,25 @@ func (m *model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
+// describe is a line about what a click hit: the feature there, when its
+// tile says anything of it. A click on nothing clears the line.
+func (m *model) describe(hit *nt3d.Hit) string {
+	if hit == nil {
+		return ""
+	}
+	t, ok := hit.Data.(*nt3dtiles3dscene.Tile)
+	if !ok {
+		return "" // the ground
+	}
+	if picked, ok := t.FeaturesAt(m.scene, hit).First(""); ok && picked.Entity != nil {
+		return tiles3d.DescribeFeature(picked.Entity)
+	}
+	if t.Splats > 0 {
+		return "too far away to tell buildings apart: zoom in and click again"
+	}
+	return "this tileset says nothing of what is here"
+}
+
 func (m *model) groundStatus() string {
 	if !m.showGround {
 		return "ground: hidden"
@@ -672,7 +696,10 @@ func (m *model) View() tea.View {
 	}
 	line2 := fmt.Sprintf("focus %.5f, %.5f (%.1f m WGS84) · dist %.0f m · %.1f KiB resident · %s",
 		focusGeo.Lat, focusGeo.Lon, focusGeo.Height, cam.Distance, float64(st.ResidentBytes)/1024, m.groundStatus())
-	line3 := "arrows orbit · WASD fly · E/F rise/lower · +/- zoom · [/] SSE · m ground · S style · T terrain · t renderer · g glyphs · o proj · 0 reset · q quit"
+	line3 := "click a building · arrows orbit · WASD fly · E/F rise/lower · +/- zoom · [/] SSE · m ground · S style · T terrain · t renderer · g glyphs · o proj · 0 reset · q quit"
+	if m.picked != "" {
+		line3 = "▸ " + m.picked
+	}
 	v.Content += "\n" + clip(line1) + "\n" + clip(line2) + "\n" + clip(line3) + "\n" + clip(credit)
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeAllMotion

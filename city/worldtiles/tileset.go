@@ -24,8 +24,9 @@ import (
 // buildings a leaf, declared the attributes of a splat primitive, and gave
 // a dataset one of two layouts (Layout): one tileset whose tiles hold
 // meshes and splats together, or a mesh tileset and a splat tileset under a
-// root that names both.
-const FormatVersion = 4
+// root that names both. Version 5 made a mesh say which building each of its
+// vertices is of, with a table of the buildings (FeatureClass).
+const FormatVersion = 5
 
 // Layout is how a dataset's tiles are laid out in tilesets. Both layouts
 // have the same tiles, levels, leaves, regions and geometric errors, and
@@ -467,16 +468,19 @@ type rootTilesetChild struct {
 // learns so here before it fetches a tile. A client that goes on regardless finds the
 // narrower truth in each glb's own lists, where a mixed tile requires the
 // mesh's extension alone, and can draw that tile's mesh.
+//
+// A mesh's features (bake.FeatureExtensions) are used and never required.
 func contentExtensions(kind Kind) (used, required []string) {
 	switch kind {
 	case Meshes:
-		used = bake.QuantizedTileExtensions()
+		required = bake.QuantizedTileExtensions()
 	case Splats:
-		used = bake.SplatTileExtensions()
+		required = bake.SplatTileExtensions()
+		return required, required
 	default:
-		used = bake.TileExtensions()
+		required = bake.TileExtensions()
 	}
-	return used, used
+	return slices.Concat(required, bake.FeatureExtensions()), required
 }
 
 // WriteTileset rewrites the tileset.json files of a dataset of the given

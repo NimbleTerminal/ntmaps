@@ -61,6 +61,9 @@ type DistrictCell struct {
 	// 1 at its roof. A renderer can grow buildings out of the ground
 	// with it, or shade them by height.
 	Rise []float32
+	// Footprint has one value per vertex of Mesh: the index, among the
+	// footprints BuildDistrict was given, of the one the vertex is of.
+	Footprint []uint32
 }
 
 // DistrictReport says what BuildDistrict did with its input.
@@ -116,6 +119,7 @@ type District struct {
 
 // districtBuilding is a footprint ready to mesh.
 type districtBuilding struct {
+	index       uint32 // among the footprints given
 	id          string
 	outer       []Vec3 // counterclockwise, on the tangent plane at height 0
 	holes       [][]Vec3
@@ -334,7 +338,7 @@ func BuildDistrict(footprints []Footprint, o DistrictOptions) (District, error) 
 	const reach = 100_000.0
 
 	var blds []*districtBuilding
-	for _, fp := range footprints {
+	for index, fp := range footprints {
 		if len(fp.Outer) == 0 {
 			issue(fp.ID, "unsupported open/oversized ring")
 			continue
@@ -400,7 +404,7 @@ func BuildDistrict(footprints []Footprint, o DistrictOptions) (District, error) 
 			area -= math.Abs(ringArea(h))
 		}
 		b := &districtBuilding{
-			id: fp.ID, outer: outer, holes: holes,
+			index: uint32(index), id: fp.ID, outer: outer, holes: holes,
 			base: ground + offset + minHeight, top: ground + offset + height,
 			raised: minHeight > 0,
 			roof:   cmp.Or(fp.Roof, o.Roof), wall: cmp.Or(fp.Wall, o.Wall),
@@ -577,6 +581,9 @@ func BuildDistrict(footprints []Footprint, o DistrictOptions) (District, error) 
 			c.Mesh.Indices = append(c.Mesh.Indices, at+i)
 		}
 		c.Rise = append(c.Rise, b.rise...)
+		for range b.mesh.Vertices {
+			c.Footprint = append(c.Footprint, b.index)
+		}
 		c.Buildings++
 		rep.Built++
 		rep.Triangles += len(b.mesh.Indices) / 3

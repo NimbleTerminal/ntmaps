@@ -40,6 +40,7 @@ type tileDocument struct {
 	Asset              gltfAsset             `json:"asset"`
 	ExtensionsUsed     []string              `json:"extensionsUsed"`
 	ExtensionsRequired []string              `json:"extensionsRequired,omitempty"`
+	Extensions         map[string]any        `json:"extensions,omitempty"`
 	Scene              int                   `json:"scene"`
 	Scenes             []gltfScene           `json:"scenes"`
 	Nodes              []quantizedNode       `json:"nodes"`
@@ -205,6 +206,14 @@ func EncodeSplatTile(splats []Splat, origin city.Geodetic, generator, copyright 
 // A mesh with no vertices and no indices is no mesh. It is an error to pass
 // neither a mesh nor splats. Output is deterministic.
 func EncodeTile(m city.Mesh, splats []Splat, origin city.Geodetic, generator, copyright string) ([]byte, error) {
+	return EncodeTileFeatures(m, nil, splats, origin, generator, copyright)
+}
+
+// EncodeTileFeatures is EncodeTile for a mesh whose vertices belong to
+// features, which a reader can pick and look up: see Features. With nil
+// features the glb is EncodeTile's. It is an error to pass features without
+// a mesh.
+func EncodeTileFeatures(m city.Mesh, features *Features, splats []Splat, origin city.Geodetic, generator, copyright string) ([]byte, error) {
 	hasMesh := len(m.Vertices) > 0 || len(m.Indices) > 0
 	if !hasMesh && len(splats) == 0 {
 		return nil, errors.New("bake: tile: no mesh and no splats")
@@ -213,6 +222,9 @@ func EncodeTile(m city.Mesh, splats []Splat, origin city.Geodetic, generator, co
 		if err := checkQuantizedMesh(m); err != nil {
 			return nil, err
 		}
+	}
+	if err := features.check(len(m.Vertices)); err != nil {
+		return nil, fmt.Errorf("bake: tile: %w", err)
 	}
 	if !origin.Valid() {
 		return nil, fmt.Errorf("bake: tile: invalid origin %+v", origin)
@@ -229,13 +241,13 @@ func EncodeTile(m city.Mesh, splats []Splat, origin city.Geodetic, generator, co
 		}
 		part = &p
 	}
-	return encodeTileParts(mesh, part, origin, generator, copyright)
+	return encodeTileParts(mesh, features, part, origin, generator, copyright)
 }
 
 // encodeTileParts is the glb of EncodeTile and EncodeQuantizedTile: the root
 // node "ecef" and under it the mesh, which checkQuantizedMesh has passed,
-// the splats, or both; at least one is not nil.
-func encodeTileParts(m *city.Mesh, part *splatPart, origin city.Geodetic, generator, copyright string) ([]byte, error) {
+// with its features if it has any, the splats, or both; at least one is not nil.
+func encodeTileParts(m *city.Mesh, features *Features, part *splatPart, origin city.Geodetic, generator, copyright string) ([]byte, error) {
 	root := enuToECEFGLTF(origin)
 	doc := tileDocument{
 		Asset: gltfAsset{
@@ -252,6 +264,9 @@ func encodeTileParts(m *city.Mesh, part *splatPart, origin city.Geodetic, genera
 		doc.ExtensionsUsed = append(doc.ExtensionsUsed, quantizationExtensions...)
 		doc.ExtensionsRequired = append(doc.ExtensionsRequired, quantizationExtensions...)
 		bin = addQuantizedMesh(&doc, bin, *m)
+		if features != nil {
+			bin = addFeatures(&doc, bin, *features)
+		}
 	}
 	if part != nil {
 		doc.ExtensionsUsed = append(doc.ExtensionsUsed, gaussianSplattingExtension, spzCompressionExtension)

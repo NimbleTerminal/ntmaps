@@ -373,6 +373,25 @@ func TestMouseMovesTargetAsWidgetWould(t *testing.T) {
 	}
 }
 
+// A click says what it hit in the line under the picture, in place of the
+// keys, and a click on nothing gives the keys back.
+func TestClickIsDescribed(t *testing.T) {
+	r := newRig(t, nt3d.Wireframe, true)
+	r.finish()
+	keys := r.m.View().Content
+	r.m.picked = "Café Tower"
+	if got := r.m.View().Content; !strings.Contains(got, "▸ Café Tower") || strings.Contains(got, "WASD") {
+		t.Errorf("the picked building is not shown in place of the keys:\n%s", got)
+	}
+	r.send(nt3dwidget.PickMsg{})
+	if r.m.picked != "" || !strings.Contains(keys, "click a building") || !strings.Contains(r.m.View().Content, "click a building") {
+		t.Errorf("a click on nothing leaves %q", r.m.picked)
+	}
+	if got := r.m.describe(&nt3d.Hit{}); got != "" {
+		t.Errorf("the ground is described as %q", got)
+	}
+}
+
 // The widget still sees a click, and answers it with its PickMsg; the end
 // of a drag is no click.
 func TestMouseClickStillPicks(t *testing.T) {

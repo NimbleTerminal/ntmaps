@@ -595,10 +595,12 @@ const (
 // wantTileset is the tileset.json of tileset kind.
 func wantTileset(kind Kind) string {
 	extensions := `"KHR_mesh_quantization"`
+	used := extensions + ",\n        \"EXT_mesh_features\",\n        \"EXT_structural_metadata\""
 	if kind == Splats {
 		extensions = "\"KHR_gaussian_splatting\",\n        \"KHR_gaussian_splatting_compression_spz_2\""
+		used = extensions
 	}
-	return strings.ReplaceAll(wantKindTileset, "EXTENSIONS", extensions)
+	return strings.Replace(strings.Replace(wantKindTileset, "EXTENSIONS", used, 1), "EXTENSIONS", extensions, 1)
 }
 
 // A dataset is three tileset.json files: one for each tileset, which
@@ -648,8 +650,8 @@ func TestWriteTilesetFiles(t *testing.T) {
 	if TilesetPath(Meshes) != "meshes/tileset.json" || TilesetPath(Splats) != "splats/tileset.json" {
 		t.Errorf("TilesetPath %q, %q", TilesetPath(Meshes), TilesetPath(Splats))
 	}
-	if FormatVersion != 4 {
-		t.Errorf("FormatVersion = %d, want 4: the split into two tilesets changed the layout", FormatVersion)
+	if FormatVersion != 5 {
+		t.Errorf("FormatVersion = %d, want 5: a mesh says which building each vertex is of", FormatVersion)
 	}
 }
 

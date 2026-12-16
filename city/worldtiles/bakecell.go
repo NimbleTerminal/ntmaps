@@ -142,9 +142,12 @@ func (t Tile) Polar() bool {
 // (MergedSplats), each building's own from there (BuildingSplats). So each
 // tile replaces its parent: a building is splats down to its Level and a
 // mesh from there to its leaf. In a Single dataset (o.Layout) the two are
-// one glb (bake.EncodeTile); in a Split dataset they are a glb each, one
-// for each tileset (bake.EncodeQuantizedTile, bake.EncodeSplatTile). The
-// mesh's bytes and the splats' SPZ payload are the same in both.
+// one glb (bake.EncodeTileFeatures); in a Split dataset they are a glb each, one
+// for each tileset (bake.EncodeQuantizedTileFeatures,
+// bake.EncodeSplatTile). The
+// mesh's bytes and the splats' SPZ payload are the same in both. A mesh
+// says which building each vertex is of and carries a table of them, a row
+// each (FeatureClass), so a viewer can name the one under the pointer.
 //
 // A leaf is a tile with no tiles below it, in which every building is a
 // mesh whatever its Level. Every tile at LeafLevel is one, and so is a tile
@@ -343,11 +346,14 @@ func prepareBuildings(ctx context.Context, in []Building, o BakeOptions, rep *Ce
 // splats has no glb.
 func bakeTile(t Tile, buildings []Building, leaf bool, o BakeOptions, limit int, rep *CellReport) (TileResult, error) {
 	var footprints []city.Footprint
-	var rest []Building
-	meshed := 0
+	var owners []uint32 // each footprint's building, an index in drawn
+	var drawn, rest []Building
 	for _, b := range buildings {
 		if leaf || b.Level <= t.Level {
-			meshed++
+			for range b.Footprints {
+				owners = append(owners, uint32(len(drawn)))
+			}
+			drawn = append(drawn, b)
 			footprints = append(footprints, b.Footprints...)
 		} else {
 			rest = append(rest, b)
@@ -355,9 +361,10 @@ func bakeTile(t Tile, buildings []Building, leaf bool, o BakeOptions, limit int,
 	}
 	lat, lon := t.Center()
 	origin := city.Geodetic{Lat: lat, Lon: lon}
-	res := TileResult{Tile: t, Buildings: len(buildings), Meshed: meshed, Leaf: leaf}
+	res := TileResult{Tile: t, Buildings: len(buildings), Meshed: len(drawn), Leaf: leaf}
 
 	var m city.Mesh
+	var features *bake.Features
 	if len(footprints) > 0 {
 		d, err := city.BuildDistrict(footprints, city.DistrictOptions{
 			Origin:        origin,
@@ -373,15 +380,21 @@ func bakeTile(t Tile, buildings []Building, leaf bool, o BakeOptions, limit int,
 			rep.Footprints += len(footprints)
 			rep.DroppedInvalid += d.Report.DroppedInvalid
 		}
+		var vertex []uint32 // each vertex's building, an index in drawn
 		for _, c := range d.Cells {
 			at := uint32(len(m.Vertices))
 			m.Vertices = append(m.Vertices, c.Mesh.Vertices...)
+			for _, fp := range c.Footprint {
+				vertex = append(vertex, owners[fp])
+			}
 			for _, i := range c.Mesh.Indices {
 				m.Indices = append(m.Indices, at+i)
 			}
 		}
 		if len(m.Indices) == 0 {
 			m = city.Mesh{}
+		} else {
+			features = meshFeatures(drawn, vertex)
 		}
 	}
 
@@ -409,7 +422,7 @@ func bakeTile(t Tile, buildings []Building, leaf bool, o BakeOptions, limit int,
 	hasMesh := len(m.Indices) > 0
 	if o.Layout == Split {
 		if hasMesh {
-			glb, err := bake.EncodeQuantizedTile(m, origin, o.Generator, o.Copyright)
+			glb, err := bake.EncodeQuantizedTileFeatures(m, features, origin, o.Generator, o.Copyright)
 			if res.MeshGLB, err = checkTile(Meshes, t, glb, err, limit); err != nil {
 				return TileResult{}, fmt.Errorf("worldtiles: bake cell: %w", err)
 			}
@@ -421,7 +434,7 @@ func bakeTile(t Tile, buildings []Building, leaf bool, o BakeOptions, limit int,
 			}
 		}
 	} else if hasMesh || len(splats) > 0 {
-		glb, err := bake.EncodeTile(m, splats, origin, o.Generator, o.Copyright)
+		glb, err := bake.EncodeTileFeatures(m, features, splats, origin, o.Generator, o.Copyright)
 		if res.GLB, err = checkTile(Tiles, t, glb, err, limit); err != nil {
 			return TileResult{}, fmt.Errorf("worldtiles: bake cell: %w", err)
 		}

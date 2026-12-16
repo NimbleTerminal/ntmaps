@@ -109,8 +109,8 @@ func easeCamera(shown, target nt3d.Camera, step, tau time.Duration) nt3d.Camera 
 // aim points the target camera at c. A camera that cannot mean anything is
 // refused: the step that made it is dropped.
 // The camera stays between minDistance and maxDistance of what it looks at:
-// closer than a doorway shows nothing but a wall, and beyond a few thousand
-// kilometres a world tileset of buildings has no level coarse enough to draw.
+// closer than a doorway shows nothing but a wall, and from a few thousand
+// kilometres a continent is already small.
 const (
 	minDistance = 20.0
 	maxDistance = 4_000_000.0

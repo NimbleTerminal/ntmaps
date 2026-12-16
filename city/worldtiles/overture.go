@@ -3,12 +3,15 @@ package worldtiles
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
 	"math"
 	"sort"
 	"strconv"
+	"strings"
+	"unicode"
 
 	"nimbleterminal.dev/ntmaps/city"
 )
@@ -36,14 +39,20 @@ const (
 
 // Feature is one extract row, as written by the DuckDB extract: JSON keys id,
 // type ("building" or "building_part"), building_id, height, min_height,
-// num_floors, is_underground, has_parts, subtype, class, sources (dataset
-// names) and geometry (GeoJSON Polygon or MultiPolygon, lon/lat).
+// num_floors, is_underground, has_parts, subtype, class, name, sources
+// (dataset names), outline_source, height_source and geometry (GeoJSON
+// Polygon or MultiPolygon, lon/lat). An extract made before name,
+// outline_source and height_source were added reads with none of them.
 type Feature struct {
 	ID, Type, BuildingID    string
 	Height, MinHeight       *float64
 	NumFloors               *int
 	IsUnderground, HasParts bool
+	Name                    string // the primary name
+	Class                   string // class, or subtype when there is no class
 	Sources                 []string
+	OutlineSource           string                // the dataset the outline is from, also when it is the row's only one
+	HeightSource            string                // the dataset the recorded height is from, when it is not the outline's
 	Polygons                [][][]city.Coordinate // each polygon: outer ring then holes, rings closed
 }
 
@@ -92,7 +101,12 @@ type extractRow struct {
 	NumFloors     *float64 `json:"num_floors"`
 	IsUnderground bool     `json:"is_underground"`
 	HasParts      bool     `json:"has_parts"`
+	Subtype       string   `json:"subtype"`
+	Class         string   `json:"class"`
+	Name          string   `json:"name"`
 	Sources       []string `json:"sources"`
+	OutlineSource string   `json:"outline_source"`
+	HeightSource  string   `json:"height_source"`
 	Geometry      *struct {
 		Type        string          `json:"type"`
 		Coordinates json.RawMessage `json:"coordinates"`
@@ -135,6 +149,11 @@ func ReadExtract(r io.Reader, fn func(Feature) error) (ReadReport, error) {
 			ID: row.ID, Type: row.Type, BuildingID: row.BuildingID,
 			Height: row.Height, MinHeight: row.MinHeight, NumFloors: wholeInt(row.NumFloors),
 			HasParts: row.HasParts, Sources: row.Sources, Polygons: polygons,
+			Name: validText(row.Name), Class: validText(cmp.Or(row.Class, row.Subtype)),
+			OutlineSource: validText(row.OutlineSource), HeightSource: validText(row.HeightSource),
+		}
+		if f.OutlineSource == "" && len(f.Sources) == 1 {
+			f.OutlineSource = validText(f.Sources[0])
 		}
 		rep.Kept++
 		seen := map[string]bool{}
@@ -152,6 +171,17 @@ func ReadExtract(r io.Reader, fn func(Feature) error) (ReadReport, error) {
 		return rep, fmt.Errorf("worldtiles: reading extract: %w", err)
 	}
 	return rep, nil
+}
+
+// validText is s as a tile can say it: UTF-8, with no control characters,
+// which a name typed into a terminal would act on, and no space around it.
+func validText(s string) string {
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || r == unicode.ReplacementChar {
+			return -1
+		}
+		return r
+	}, s))
 }
 
 // wholeInt converts a JSON number to an int when it is a whole number of
@@ -235,6 +265,11 @@ type Building struct {
 	Level      int              // LevelFor(max height of its footprints, parent outline area in m²)
 	Footprints []city.Footprint // ID "<overture id>" or "<id>#<n>" for multipolygon pieces
 	Rule       HeightRule       // the rule that gave the tallest footprint its height
+
+	// What a tile says of the building besides its height: the row's own,
+	// also when its parts stand for it. HeightSource is the dataset the
+	// tallest footprint's height is from, when Rule is HeightRecorded.
+	Name, Class, OutlineSource, HeightSource string
 }
 
 // Assemble groups features into buildings. A building with HasParts and at
@@ -289,16 +324,20 @@ func Assemble(features []Feature) (buildings []Building, orphanParts int) {
 			source = parts[id]
 		}
 		parentHeight, parentRule := ResolveHeight(parent)
-		b := Building{ID: id}
+		b := Building{ID: id, Name: parent.Name, Class: parent.Class, OutlineSource: parent.OutlineSource}
 		maxHeight := math.Inf(-1)
 		for _, f := range source {
 			h, rule := ResolveHeight(f)
+			from := f
 			// A part with no height of its own is as tall as its building.
 			if fromParts && rule == HeightDefault && parentRule != HeightDefault {
-				h, rule = parentHeight, parentRule
+				h, rule, from = parentHeight, parentRule, parent
 			}
 			if h > maxHeight {
-				maxHeight, b.Rule = h, rule
+				maxHeight, b.Rule, b.HeightSource = h, rule, ""
+				if rule == HeightRecorded {
+					b.HeightSource = cmp.Or(from.HeightSource, from.OutlineSource)
+				}
 			}
 			b.Footprints = append(b.Footprints, footprintsOf(f, h)...)
 		}

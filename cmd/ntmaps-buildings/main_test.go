@@ -38,8 +38,8 @@ const (
 	release = "2026-11-18.0"
 	// generator is what each tileset.json names, and glbGenerator what
 	// each glb does: the bake version without the release.
-	generator    = "ntmaps-buildings 2026-11-18.0 b4"
-	glbGenerator = "ntmaps-buildings b4"
+	generator    = "ntmaps-buildings 2026-11-18.0 b5"
+	glbGenerator = "ntmaps-buildings b5"
 	fixtureBox   = "-73.56,41.04,-73.52,41.07"
 )
 
@@ -260,11 +260,13 @@ func checkTileset(t *testing.T, out string) []string {
 		}
 		read(worldtiles.TilesetPath(kind), &ts)
 		want := []string{"KHR_mesh_quantization"}
+		used := []string{"KHR_mesh_quantization", "EXT_mesh_features", "EXT_structural_metadata"}
 		if kind == worldtiles.Splats {
 			want = []string{"KHR_gaussian_splatting", "KHR_gaussian_splatting_compression_spz_2"}
+			used = want
 		}
 		if ts.Asset != wantAsset || ts.Root.Refine != "REPLACE" || ts.Root.Content.URI != "content/{level}/{x}/{y}.glb" || ts.Root.ImplicitTiling.SubdivisionScheme != "QUADTREE" ||
-			!slices.Equal(ts.ExtensionsUsed, []string{"3DTILES_content_gltf"}) || !slices.Equal(ts.Extensions.GLTF.ExtensionsUsed, want) || !slices.Equal(ts.Extensions.GLTF.ExtensionsRequired, want) {
+			!slices.Equal(ts.ExtensionsUsed, []string{"3DTILES_content_gltf"}) || !slices.Equal(ts.Extensions.GLTF.ExtensionsUsed, used) || !slices.Equal(ts.Extensions.GLTF.ExtensionsRequired, want) {
 			t.Fatalf("%s: %+v", worldtiles.TilesetPath(kind), ts)
 		}
 	}
@@ -367,7 +369,7 @@ func TestBakeAndResume(t *testing.T) {
 		t.Fatalf("%d manifests, want 1", len(ms))
 	}
 	m := ms[0]
-	if m.Release != release || m.BakeVersion != 4 || m.Attribution != defaultAttribution || m.Cell != fixtureCell || m.RoofsSHA256 != "" {
+	if m.Release != release || m.BakeVersion != 5 || m.Attribution != defaultAttribution || m.Cell != fixtureCell || m.RoofsSHA256 != "" {
 		t.Fatalf("manifest %+v", m)
 	}
 	if len(m.Tiles) != fixtureTiles {
@@ -624,7 +626,7 @@ func TestReleaseMismatch(t *testing.T) {
 		wants []string
 	}{
 		{"release", []string{"-release", "2026-12-17.0"}, []string{release, "2026-12-17.0", "new -out"}},
-		{"bake version", []string{"-bake-version", "5"}, []string{"bake version 4", "bake version 5", "new -out"}},
+		{"bake version", []string{"-bake-version", "6"}, []string{"bake version 5", "bake version 6", "new -out"}},
 		{"tileset only", []string{"-release", "2026-12-17.0", "-tileset-only"}, []string{"new -out"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -1749,12 +1751,11 @@ func TestReportFallbackLine(t *testing.T) {
 	}
 }
 
-// A dataset of bake version 3, which this code no longer writes (one
-// tileset of glbs that mix meshes and splats), is not mixed with version 4
-// tiles.
+// A dataset of bake version 4, which this code no longer writes (its meshes
+// do not say which building is which), is not mixed with version 5 tiles.
 func TestVersionMismatchRefused(t *testing.T) {
 	extract, out := extractDir(t), t.TempDir()
-	if err := worldtiles.WriteManifest(out, worldtiles.Manifest{Release: release, BakeVersion: 3, Layout: worldtiles.Split, Attribution: defaultAttribution, Cell: fixtureCell}); err != nil {
+	if err := worldtiles.WriteManifest(out, worldtiles.Manifest{Release: release, BakeVersion: 4, Layout: worldtiles.Split, Attribution: defaultAttribution, Cell: fixtureCell}); err != nil {
 		t.Fatal(err)
 	}
 	before := files(t, out, "")
@@ -1767,7 +1768,7 @@ func TestVersionMismatchRefused(t *testing.T) {
 			if code != 1 {
 				t.Fatalf("exit %d, want 1\n%s%s", code, stdout, stderr)
 			}
-			wantContains(t, "stderr", stderr, out+" holds cells baked for release "+release+" bake version 3 (", "not release "+release+" bake version 4", "new -out")
+			wantContains(t, "stderr", stderr, out+" holds cells baked for release "+release+" bake version 4 (", "not release "+release+" bake version 5", "new -out")
 			if !reflect.DeepEqual(files(t, out, ""), before) {
 				t.Error("the refused run changed the dataset")
 			}
@@ -1778,20 +1779,20 @@ func TestVersionMismatchRefused(t *testing.T) {
 // -bake-version is at least the format this code writes, so an old command
 // line cannot write the new format under an old version's label.
 func TestBakeVersionBelowFormatRefused(t *testing.T) {
-	if worldtiles.FormatVersion != 4 {
-		t.Fatalf("FormatVersion %d, want 4", worldtiles.FormatVersion)
+	if worldtiles.FormatVersion != 5 {
+		t.Fatalf("FormatVersion %d, want 5", worldtiles.FormatVersion)
 	}
 	extract, out := extractDir(t), t.TempDir()
 	for name, args := range map[string][]string{
-		"bake":         bakeArgs(extract, out, "-bake-version", "3"),
-		"tileset only": {"-out", out, "-release", release, "-tileset-only", "-bake-version", "3"},
+		"bake":         bakeArgs(extract, out, "-bake-version", "4"),
+		"tileset only": {"-out", out, "-release", release, "-tileset-only", "-bake-version", "4"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			code, stdout, stderr := cli(context.Background(), args...)
 			if code != 2 {
 				t.Fatalf("exit %d, want 2\n%s%s", code, stdout, stderr)
 			}
-			wantContains(t, "stderr", stderr, "-bake-version 3", "want 4 or more")
+			wantContains(t, "stderr", stderr, "-bake-version 4", "want 5 or more")
 			if got := files(t, out, ""); len(got) != 0 {
 				t.Errorf("the refused run wrote %v", slices.Sorted(maps.Keys(got)))
 			}

@@ -159,23 +159,6 @@ func TestOverviewBaked(t *testing.T) {
 		t.Error("-tileset-only did not put the overview back as it was")
 	}
 
-	// A record of a baker that made levels 4 to 7 alone does not count as
-	// the overview: the next run builds it in full, without baking a cell.
-	short, layout, _, err := worldtiles.ReadOverview(out)
-	if err != nil {
-		t.Fatal(err)
-	}
-	short = slices.DeleteFunc(short, func(ot worldtiles.OverviewTile) bool { return ot.Level < 4 })
-	if err := worldtiles.WriteOverview(out, layout, short); err != nil {
-		t.Fatal(err)
-	}
-	stdout, _ = mustBake(t, bakeArgs(extract, out)...)
-	wantContains(t, "report over an older overview", stdout, "0 baked", "1 skipped",
-		fmt.Sprintf("\noverview    8 tiles, %d bytes, %d splats at levels 0 to 7\n", bytesTotal, splats))
-	if !reflect.DeepEqual(files(t, out, ""), before) {
-		t.Error("the older overview was not built up to level 0")
-	}
-
 	// A run that stopped before the overview was built (no record) builds
 	// it on the next run, without baking a cell.
 	if err := os.Remove(filepath.Join(out, "state", "overview.json")); err != nil {

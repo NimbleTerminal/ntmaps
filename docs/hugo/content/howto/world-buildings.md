@@ -43,6 +43,9 @@ bin/ntmaps-buildings -extract extract -release "$release" \
 bin/ntmaps-tiles3dview -tileset buildings -focus 41.0534,-73.5387 -dem none
 ```
 
+Click a building to see its name, use, height and sources. Only buildings
+drawn as meshes can be picked, so zoom in first.
+
 The viewer takes **latitude, longitude** for `-focus`. The example places
 buildings at mean sea level. For terrain, pass the same Terrarium PMTiles
 archive to both commands with `-dem`. For sampled roof colors, run

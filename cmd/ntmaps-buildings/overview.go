@@ -25,16 +25,11 @@ type overviewResult struct {
 }
 
 // keptOverview is the overview as the dataset records it, kept, when it has
-// a record that reads, is of the dataset's layout and reaches up to the
-// coarsest overview level; otherwise the overview is to be built. Any tile
-// has ancestors at every overview level, so a record of tiles that starts
-// lower was left by a baker that made fewer levels (v0.7.0 made 4 to 7).
+// a record that reads and is of the dataset's layout; otherwise the
+// overview is to be built.
 func keptOverview(out string, layout worldtiles.Layout) overviewResult {
 	tiles, recorded, ok, err := worldtiles.ReadOverview(out)
 	if err != nil || !ok || recorded != layout {
-		return overviewResult{layout: layout}
-	}
-	if len(tiles) > 0 && tiles[0].Level != worldtiles.MinOverviewLevel {
 		return overviewResult{layout: layout}
 	}
 	return overviewResult{layout: layout, tiles: tiles, kept: true}

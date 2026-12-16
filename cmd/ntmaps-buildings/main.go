@@ -77,7 +77,7 @@
 // .tmp/ are the generator's own and are not.
 //
 // A dataset holds one release, bake version (-bake-version, by default and
-// at least worldtiles.FormatVersion, 4 for this format), layout and
+// at least worldtiles.FormatVersion, 5 for this format), layout and
 // attribution, which every manifest records. A run for another release or
 // bake version is refused (use a new -out), and so is a run with another
 // -layout; a run that names none keeps the dataset's, and a manifest
@@ -87,7 +87,7 @@
 // sidecars does not count. If a cell retains the old credit, the run stops
 // before rebuilding the overview or tileset indexes. Retry with the same
 // -force and -attribution flags. A glb names the bake version and not the release
-// ("ntmaps-buildings b4"), so a tile a new release leaves unchanged is the
+// ("ntmaps-buildings b5"), so a tile a new release leaves unchanged is the
 // same bytes; the tileset.json files and the manifests name both.
 //
 // Ground comes from a Terrarium PMTiles DEM (-dem, a file or an http(s)

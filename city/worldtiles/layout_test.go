@@ -175,7 +175,8 @@ func TestBakeCellLayouts(t *testing.T) {
 			nodes = append(nodes, doc.Nodes[c].Name)
 		}
 		quant, splat := bake.QuantizedTileExtensions(), bake.SplatTileExtensions()
-		wantNodes, used, required := []string{"tile", "splats"}, bake.TileExtensions(), quant
+		meshUses := slices.Concat(quant, bake.FeatureExtensions())
+		wantNodes, used, required := []string{"tile", "splats"}, slices.Concat(meshUses, splat), quant
 		switch {
 		case p.MeshGLB != nil && p.SplatGLB != nil:
 			kinds["mixed"]++
@@ -184,7 +185,7 @@ func TestBakeCellLayouts(t *testing.T) {
 			}
 		case p.MeshGLB != nil:
 			kinds["mesh"]++
-			wantNodes, used = wantNodes[:1], quant
+			wantNodes, used = wantNodes[:1], meshUses
 			// A tile of a mesh alone is the same file in both layouts.
 			if !bytes.Equal(s.GLB, p.MeshGLB) {
 				t.Errorf("tile %s: a tile of a mesh alone differs from the split dataset's mesh glb", name)
@@ -324,7 +325,9 @@ const wantSingleTileset = `{
       "extensionsUsed": [
         "KHR_mesh_quantization",
         "KHR_gaussian_splatting",
-        "KHR_gaussian_splatting_compression_spz_2"
+        "KHR_gaussian_splatting_compression_spz_2",
+        "EXT_mesh_features",
+        "EXT_structural_metadata"
       ],
       "extensionsRequired": [
         "KHR_mesh_quantization",

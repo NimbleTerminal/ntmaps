@@ -185,8 +185,9 @@ func TestSingleLayout(t *testing.T) {
 		t.Fatal(err)
 	}
 	all := []string{"KHR_mesh_quantization", "KHR_gaussian_splatting", "KHR_gaussian_splatting_compression_spz_2"}
+	features := []string{"EXT_mesh_features", "EXT_structural_metadata"}
 	if ts.Asset.Version != "1.1" || ts.Asset.Copyright != defaultAttribution || ts.Asset.Generator != generator ||
-		!slices.Equal(ts.ExtensionsUsed, []string{"3DTILES_content_gltf"}) || !slices.Equal(ts.Extensions.GLTF.ExtensionsUsed, all) || !slices.Equal(ts.Extensions.GLTF.ExtensionsRequired, all) ||
+		!slices.Equal(ts.ExtensionsUsed, []string{"3DTILES_content_gltf"}) || !slices.Equal(ts.Extensions.GLTF.ExtensionsUsed, slices.Concat(all, features)) || !slices.Equal(ts.Extensions.GLTF.ExtensionsRequired, all) ||
 		ts.Root.Refine != "REPLACE" || ts.Root.Children != nil || ts.Root.Content.URI != "content/{level}/{x}/{y}.glb" ||
 		ts.Root.ImplicitTiling.SubdivisionScheme != "QUADTREE" || ts.Root.ImplicitTiling.SubtreeLevels != 8 || ts.Root.ImplicitTiling.AvailableLevels != 16 ||
 		ts.Root.ImplicitTiling.Subtrees.URI != "subtrees/{level}/{x}/{y}.subtree" {
@@ -225,12 +226,12 @@ func TestSingleLayout(t *testing.T) {
 			}
 			nodes = append(nodes, shape.Nodes[c].Name)
 		}
-		wantNodes, used, required := []string{"tile", "splats"}, all, all[:1]
+		wantNodes, used, required := []string{"tile", "splats"}, slices.Concat(all[:1], features, all[1:]), all[:1]
 		switch {
 		case level < 13:
 			wantNodes, used, required = wantNodes[1:], all[1:], all[1:]
 		case level == worldtiles.LeafLevel:
-			wantNodes, used = wantNodes[:1], all[:1]
+			wantNodes, used = wantNodes[:1], slices.Concat(all[:1], features)
 		}
 		if root.Name != "ecef" || len(root.Matrix) != 16 || !slices.Equal(nodes, wantNodes) || !slices.Equal(shape.ExtensionsUsed, used) || !slices.Equal(shape.ExtensionsRequired, required) {
 			t.Errorf("%s: root %q over %v, extensionsUsed %v, extensionsRequired %v; want ecef over %v, %v, %v", name, root.Name, nodes, shape.ExtensionsUsed, shape.ExtensionsRequired, wantNodes, used, required)

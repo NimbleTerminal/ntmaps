@@ -533,8 +533,9 @@ func TestBakeCellReplacement(t *testing.T) {
 			t.Errorf("level %d: a mesh glb of %d bytes for %d meshed, a splat glb of %d bytes for %d splats", level, len(r.MeshGLB), meshed, len(r.SplatGLB), splats)
 		}
 		quantization := []string{"KHR_mesh_quantization"}
+		meshUses := append(slices.Clone(quantization), "EXT_mesh_features", "EXT_structural_metadata")
 		gaussian := []string{"KHR_gaussian_splatting", "KHR_gaussian_splatting_compression_spz_2"}
-		if r.MeshGLB != nil && (!slices.Equal(g.meshUsed, quantization) || !slices.Equal(g.meshNeeds, quantization)) {
+		if r.MeshGLB != nil && (!slices.Equal(g.meshUsed, meshUses) || !slices.Equal(g.meshNeeds, quantization)) {
 			t.Errorf("level %d: mesh glb extensions used %v, required %v", level, g.meshUsed, g.meshNeeds)
 		}
 		if r.SplatGLB != nil && (!slices.Equal(g.splatUsed, gaussian) || !slices.Equal(g.splatNeed, gaussian)) {

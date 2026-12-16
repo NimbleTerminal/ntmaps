@@ -299,7 +299,7 @@ The caveats are those of two trees that load independently:
 
 #### Both
 
-A glb names the bake version without the release (`ntmaps-buildings b4`),
+A glb names the bake version without the release (`ntmaps-buildings b5`),
 so a tile that a new release leaves unchanged is the same bytes; each
 `tileset.json` names the release too.
 
@@ -307,6 +307,32 @@ Buildings without a sampled colour, and those 50 m or taller, take the
 median sampled roof colour of their level-8 cell, and the wall a sampled
 roof would get, when at least 50 of the cell's footprints were sampled;
 otherwise they take the default colours.
+
+### Building features
+
+Every mesh says which building each vertex is of (`EXT_mesh_features`,
+attribute `_FEATURE_ID_0`) and its glb has a table with a row per building
+(`EXT_structural_metadata`, class `building`), so a viewer can name the
+building under the pointer without another request. Neither extension is
+required: a reader that knows neither draws the same mesh. Splats have no
+features, so a building can be picked from the level where it is a mesh.
+
+| Property | Type | Value |
+| --- | --- | --- |
+| `id` | 16 `UINT8` | the Overture id (a UUID) as its bytes |
+| `name` | `STRING` | the primary name |
+| `class` | `STRING` | the Overture class, or the subtype when there is none |
+| `height` | `FLOAT32` | metres from the ground to the highest roof, to 0.1 m |
+| `height_from` | `STRING` | `recorded`, `floors` (3 m each) or `default` (8 m: none known) |
+| `height_source` | `STRING` | the dataset a recorded height is from |
+| `outline_source` | `STRING` | the dataset the outline is from |
+
+An empty string is "not known", and a tile leaves out a property none of
+its buildings has. A building drawn from its parts is one row, with its own
+name and the height of its tallest part. Names and sources need an extract
+made by this version of `scripts/overture-extract.sh`; an older one bakes
+without them. Baked over greater Chicago and New York, the features add
+about 10% to a compressed dataset, half of it the ids.
 
 ### Leaves
 
@@ -391,19 +417,16 @@ sigma, in practice a single footprint a kilometre long.
 The overview is built from every cell in the dataset that has a manifest,
 not only the cells of the run, and recorded in `state/overview.json`. It is
 built in full when a run baked a cell, when there is no record, and by
-`-tileset-only`; a run that baked nothing keeps it, unless the record is of
-v0.7.0, which made levels 4 to 7 alone: then it is built again. Overview
-glbs that are no longer made are deleted. If the overview fails, the run fails with the
+`-tileset-only`; a run that baked nothing keeps it. Overview glbs that are
+no longer made are deleted. If the overview fails, the run fails with the
 cells baked and in the dataset without levels 0 to 7, and the next run
 builds it without baking a cell.
 
-This is bake version 4, in both layouts. For the same input, a tile's mesh
-is the mesh a version 3 tile held and its splats decode to the splats a
-version 3 tile held, except in the leaves above level 15, which version 3
-did not have. A dataset of an earlier version is refused, though it too is
-one tileset of glbs that mix the two kinds: it has no leaves above level
-15 and its splat primitives declare `POSITION` alone. Bake it again into a
-new `-out`.
+This is bake version 5, in both layouts. Version 4, which v0.7.0 wrote, had
+no features in its meshes and no overview above level 4. The vertices,
+indices and splats of a tile are otherwise what version 4 made of the same
+input. A dataset of an earlier version is refused: bake it again into a new
+`-out`.
 
 A cell's manifest (`state/cells/8-<x>-<y>.json`) names the dataset's
 `layout` and lists each tile with `buildings`, `splats`, `leaf` and its
