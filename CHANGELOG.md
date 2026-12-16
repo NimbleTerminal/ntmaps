@@ -1,29 +1,53 @@
 # `ntmaps` CHANGELOG
 
-## Unreleased
+## v0.8.0 (2026-12-16)
 
-- Click a building in `tiles3dview` to see its name, use, height and where
-  they come from. `ntmaps-buildings` now writes a row for every building
-  into each tile with a mesh (`EXT_mesh_features` and
-  `EXT_structural_metadata`), which any 3D Tiles reader can look up. See
+Click a building to see what it is. World building datasets now carry the
+name, use, height and sources of their buildings, and stay in view from
+street level out to the whole country.
+
+### Upgrading from v0.7.0
+
+- Rebake `ntmaps-buildings` datasets into a new output directory. The bake
+  version is now 5, and version 4 datasets are refused.
+- For building names, run `scripts/overture-extract.sh` again into a new
+  directory. Older extracts still bake, without names.
+
+### World buildings
+
+- `ntmaps-buildings` writes a row for every building into each tile with a
+  mesh: Overture ID, name, class, height, and where the height and outline
+  come from. Any 3D Tiles reader that supports `EXT_mesh_features` and
+  `EXT_structural_metadata` can look them up. A dataset of the continental
+  United States grew about 12%, compressed. See
   [Building features](city/README.md#building-features).
+- The overview now goes up to the root of the tileset. Levels 0 to 3 were
+  empty, so buildings vanished from a few thousand kilometers away.
 - `scripts/overture-extract.sh` also writes `name`, `outline_source` and
-  `height_source`. Extract again to bake names; older extracts still bake.
-- The overview of a buildings dataset goes up to the root: levels 0 to 3 are
-  no longer empty, so buildings stay in view however far out the camera goes.
-- The bake version is now 5. Rebake `ntmaps-buildings` datasets of v0.7.0
-  into a new output directory. Building details made a dataset of the
-  continental United States about 12% larger, compressed.
-- The default credit of `ntmaps-buildings` now names every source in
-  Overture's buildings theme. It adds Google Open Buildings, Qian Shi et al.,
-  Spain's IGN, the USGS 3D Elevation Program and the City of Vancouver, which
-  v0.7.0 covered only by a link to Overture's attribution page.
+  `height_source`.
+- The default credit now names every source in Overture's buildings theme. It
+  adds Google Open Buildings, Qian Shi et al., Spain's IGN, the USGS 3D
+  Elevation Program and the City of Vancouver, which v0.7.0 covered only by a
+  link to Overture's attribution page. Existing datasets keep the credit they
+  were baked with.
+
+### Viewer
+
+- Click a building in `tiles3dview` to see its details under the picture.
+  Zoom in first: distant buildings are splats, which cannot be picked.
+
+### Libraries
+
 - `city/bake` adds `EncodeTileFeatures` and `EncodeQuantizedTileFeatures` for
-  meshes whose vertices belong to features, and `DistrictCell.Footprint`
-  says which footprint each vertex of a district is of.
+  meshes whose vertices belong to features. `DistrictCell.Footprint` says
+  which footprint each vertex of a district is of.
 - `tile.OGCTiles` and `tile.WMTS` no longer accept a URL template whose tile
   placeholders are in the fragment (after `#`), which is never sent: every
   tile was the same request. Such a link is passed over for one that works.
+
+### Releases
+
+- Pushing a version tag now publishes a GitHub Release from this file.
 
 ## v0.7.0 (2026-12-15)
 
