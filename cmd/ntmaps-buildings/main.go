@@ -122,7 +122,11 @@ import (
 var bakeCell = worldtiles.BakeCell
 
 // defaultAttribution credits the building extract used by every new dataset.
-const defaultAttribution = "© OpenStreetMap contributors, Overture Maps Foundation, Microsoft, Esri Community Maps contributors, and other sources listed at docs.overturemaps.org/attribution. Buildings: ODbL."
+// It names every source in the buildings theme of Overture's release
+// 2026-11-18.0, so it holds for a bake of any area. For a later release,
+// compare it with docs.overturemaps.org/attribution. It has no semicolon or
+// vertical bar, which some servers reserve as separators.
+const defaultAttribution = "© OpenStreetMap contributors, Overture Maps Foundation, Microsoft, Google Open Buildings, Esri Community Maps contributors (CC BY 4.0), Qian Shi et al. (doi:10.5281/zenodo.8174931, CC BY 4.0), USGS 3D Elevation Program. Work derived from BTN 2024 ign.es (CC BY 4.0). Contains information licensed under the Open Government Licence – Vancouver from the City of Vancouver, BC, Canada. Sources are listed at docs.overturemaps.org/attribution. Buildings: ODbL."
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

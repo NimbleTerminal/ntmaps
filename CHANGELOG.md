@@ -12,7 +12,12 @@
 - The overview of a buildings dataset goes up to the root: levels 0 to 3 are
   no longer empty, so buildings stay in view however far out the camera goes.
 - The bake version is now 5. Rebake `ntmaps-buildings` datasets of v0.7.0
-  into a new output directory.
+  into a new output directory. Building details made a dataset of the
+  continental United States about 12% larger, compressed.
+- The default credit of `ntmaps-buildings` now names every source in
+  Overture's buildings theme. It adds Google Open Buildings, Qian Shi et al.,
+  Spain's IGN, the USGS 3D Elevation Program and the City of Vancouver, which
+  v0.7.0 covered only by a link to Overture's attribution page.
 - `city/bake` adds `EncodeTileFeatures` and `EncodeQuantizedTileFeatures` for
   meshes whose vertices belong to features, and `DistrictCell.Footprint`
   says which footprint each vertex of a district is of.

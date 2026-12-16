@@ -331,8 +331,8 @@ An empty string is "not known", and a tile leaves out a property none of
 its buildings has. A building drawn from its parts is one row, with its own
 name and the height of its tallest part. Names and sources need an extract
 made by this version of `scripts/overture-extract.sh`; an older one bakes
-without them. Baked over greater Chicago and New York, the features add
-about 10% to a compressed dataset, half of it the ids.
+without them. Baked over the continental United States, the
+features made the compressed dataset about 12% larger.
 
 ### Leaves
 
@@ -442,7 +442,7 @@ This example uses a single line compatible with servers that reserve
 semicolons and vertical bars as separators.
 
 ```sh
-credit='© OpenStreetMap contributors, Overture Maps Foundation, Microsoft, Esri Community Maps contributors, and other sources listed at docs.overturemaps.org/attribution. Buildings: ODbL. Roof colours: USDA NAIP. Elevation: © Mapterhorn (mapterhorn.com/attribution)'
+credit='© OpenStreetMap contributors, Overture Maps Foundation, Microsoft, Google Open Buildings, Esri Community Maps contributors (CC BY 4.0), Qian Shi et al. (doi:10.5281/zenodo.8174931, CC BY 4.0), USGS 3D Elevation Program. Work derived from BTN 2024 ign.es (CC BY 4.0). Contains information licensed under the Open Government Licence – Vancouver from the City of Vancouver, BC, Canada. Sources are listed at docs.overturemaps.org/attribution. Buildings: ODbL. Roof colours: USDA NAIP. Elevation: © Mapterhorn (mapterhorn.com/attribution)'
 ntmaps-buildings -extract "$extract" -release "$release" -out "$out" \
   -bounds "$bounds" -dem "$dem" -attribution "$credit"
 ```
