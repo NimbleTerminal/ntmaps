@@ -548,3 +548,23 @@ func TestWMTSDimensionNamesIgnoreCase(t *testing.T) {
 		}
 	}
 }
+
+// A placeholder in a URL's fragment is never sent, so a template with its
+// tile there is none: the link is passed over for one that works.
+func TestTemplateInFragmentRejected(t *testing.T) {
+	o := OGCTilesOptions{BaseURL: "https://geo.example/v1"}
+	const bad = `{"rel":"item","type":"image/png","href":"/t/{tileMatrix}/{tileRow}#{tileCol}"}`
+	if src, err := ParseOGCTileSet(strings.NewReader(`{"links":[`+bad+`]}`), o); !errors.Is(err, ErrUnsupportedFormat) {
+		t.Errorf("OGC tiles: %q, err %v; want ErrUnsupportedFormat", src.URL, err)
+	}
+	src, err := ParseOGCTileSet(strings.NewReader(`{"links":[`+bad+`,{"rel":"item","type":"image/png","href":"/t/{tileMatrix}/{tileRow}/{tileCol}#x"}]}`), o)
+	if err != nil || src.TileURL(3, 1, 2) != "https://geo.example/t/3/2/1#x" {
+		t.Errorf("OGC tiles: %q, err %v; want the second link", src.URL, err)
+	}
+	if (OGCTiles{URL: "https://geo.example/#{tileMatrix}/{tileRow}/{tileCol}"}).Valid() {
+		t.Error("OGCTiles with its tile in the fragment is valid")
+	}
+	if (WMTS{URL: "https://geo.example/#{TileMatrix}/{TileRow}/{TileCol}"}).Valid() {
+		t.Error("WMTS with its tile in the fragment is valid")
+	}
+}

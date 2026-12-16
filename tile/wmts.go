@@ -1021,8 +1021,12 @@ func plainText(s string) string {
 	return s
 }
 
+// hasCaseInsensitivePlaceholder reports whether a URL template has {name} in
+// the part of it that is sent. A fragment never is: with a placeholder there,
+// every tile would be the same request.
 func hasCaseInsensitivePlaceholder(tmpl, name string) bool {
-	lower := strings.ToLower(tmpl)
+	sent, _, _ := strings.Cut(tmpl, "#")
+	lower := strings.ToLower(sent)
 	return strings.Contains(lower, "{"+strings.ToLower(name)+"}")
 }
 

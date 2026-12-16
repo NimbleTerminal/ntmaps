@@ -5,10 +5,13 @@ import (
 	"image"
 	"math"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 	"unicode"
+
+	"nimbleterminal.dev/ntmaps/internal/geohttp"
 )
 
 // FuzzFreshness feeds arbitrary cache headers to the freshness rule. A
@@ -126,8 +129,9 @@ func FuzzWMTSCapabilities(f *testing.F) {
 		}
 		checkPrintableLine(t, src.Info().Attribution)
 		u := src.TileURL(src.MinZoom, 0, 0)
-		if !strings.HasPrefix(u, "https://geo.example/") {
-			t.Fatalf("authenticated WMTS escaped origin: %q", u)
+		checkTileOrigin(t, u)
+		if sentURL(u) == sentURL(src.TileURL(src.MinZoom, 1, 0)) {
+			t.Fatalf("two WMTS tiles are the same request: %q", u)
 		}
 	})
 }
@@ -138,6 +142,8 @@ func FuzzOGCTileSet(f *testing.F) {
 	f.Add([]byte(`{"title":"ortho","attribution":"CT ECO","dataType":"map","crs":"http://www.opengis.net/def/crs/EPSG/0/3857","links":[{"rel":"item","href":"/tiles/{tileMatrix}/{tileRow}/{tileCol}.png","type":"image/png","templated":true}]}`))
 	f.Add([]byte(`{"tilesets":[{"dataType":"coverage","tileMatrixSetId":"WebMercatorQuad","tileMatrixSetLimits":[{"tileMatrix":"2","minTileRow":0,"maxTileRow":3,"minTileCol":0,"maxTileCol":3}],"links":[{"rel":"item","href":"https://geo.example/{tileMatrix}/{tileRow}/{tileCol}.webp","type":"image/webp"}]}]}`))
 	f.Add([]byte(`{"dataType":"vector"}`))
+	f.Add([]byte(`{"links":[{"rel":"item","href":"//geo.eXAmple#{tileMatrix}{tileRow}{tileCol}.webp"}]}`))
+	f.Add([]byte(`{"links":[{"rel":"item","href":"//geo.eXAmple/{tileMatrix}/{tileRow}/{tileCol}.webp"}]}`))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		if len(data) > 64<<10 {
 			return
@@ -154,10 +160,32 @@ func FuzzOGCTileSet(f *testing.F) {
 		}
 		checkPrintableLine(t, src.Info().Attribution)
 		u := src.TileURL(src.MinZoom, 0, 0)
-		if !strings.HasPrefix(u, "https://geo.example/") {
-			t.Fatalf("authenticated OGCTiles escaped origin: %q", u)
+		checkTileOrigin(t, u)
+		if sentURL(u) == sentURL(src.TileURL(src.MinZoom, 1, 0)) {
+			t.Fatalf("two OGC tiles are the same request: %q", u)
 		}
 	})
+}
+
+// sentURL is a URL without its fragment, which is not sent.
+func sentURL(u string) string {
+	sent, _, _ := strings.Cut(u, "#")
+	return sent
+}
+
+// checkTileOrigin fails unless a tile's URL, which is asked for with a
+// token, is of the server whose metadata named it. Hosts and schemes are the
+// same in any case.
+func checkTileOrigin(t *testing.T, tileURL string) {
+	t.Helper()
+	want := &url.URL{Scheme: "https", Host: "geo.example"}
+	u, err := url.Parse(tileURL)
+	if err != nil {
+		t.Fatalf("tile URL %q: %v", tileURL, err)
+	}
+	if !geohttp.SameOrigin(u, want) {
+		t.Fatalf("authenticated tile source escaped origin: %q", tileURL)
+	}
 }
 
 func checkPrintableLine(t *testing.T, s string) {

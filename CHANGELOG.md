@@ -16,6 +16,9 @@
 - `city/bake` adds `EncodeTileFeatures` and `EncodeQuantizedTileFeatures` for
   meshes whose vertices belong to features, and `DistrictCell.Footprint`
   says which footprint each vertex of a district is of.
+- `tile.OGCTiles` and `tile.WMTS` no longer accept a URL template whose tile
+  placeholders are in the fragment (after `#`), which is never sent: every
+  tile was the same request. Such a link is passed over for one that works.
 
 ## v0.7.0 (2026-12-15)
 
