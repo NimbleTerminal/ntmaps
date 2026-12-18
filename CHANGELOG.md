@@ -1,5 +1,28 @@
 # `ntmaps` CHANGELOG
 
+## Unreleased
+
+### Upgrading from v0.8.0
+
+- Rebake `ntmaps-buildings` datasets into a new output directory. The bake
+  version is now 6, and version 5 datasets are refused.
+- Drop `-attribution` and give a `-credit` for each input other than
+  Overture, such as roof colours and elevation.
+
+### World buildings credit exactly their sources
+
+- Each tile of an `ntmaps-buildings` dataset credits the sources of its
+  buildings, and each `tileset.json` those of the whole dataset, instead
+  of one credit naming every Overture source. Credits are parts separated
+  by `; `. See [Credits](city/README.md#credits).
+- A building whose sources are missing or not in the credit table stops
+  the bake, so that no source goes uncredited.
+- New `-credit` adds a credit part, such as `Roof colours: USDA NAIP`, after
+  the building sources. Repeat it for more parts.
+- `-attribution` has no default. It now overrides the scoped credits with
+  one fixed credit for every tile, and is refused beside `-credit`.
+- The report has a `credit` line with the dataset's credit.
+
 ## v0.8.0 (2026-12-16)
 
 Click a building to see what it is. World building datasets now carry the

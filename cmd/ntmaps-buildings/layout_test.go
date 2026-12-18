@@ -186,7 +186,7 @@ func TestSingleLayout(t *testing.T) {
 	}
 	all := []string{"KHR_mesh_quantization", "KHR_gaussian_splatting", "KHR_gaussian_splatting_compression_spz_2"}
 	features := []string{"EXT_mesh_features", "EXT_structural_metadata"}
-	if ts.Asset.Version != "1.1" || ts.Asset.Copyright != defaultAttribution || ts.Asset.Generator != generator ||
+	if ts.Asset.Version != "1.1" || ts.Asset.Copyright != fixtureCredit || ts.Asset.Generator != generator ||
 		!slices.Equal(ts.ExtensionsUsed, []string{"3DTILES_content_gltf"}) || !slices.Equal(ts.Extensions.GLTF.ExtensionsUsed, slices.Concat(all, features)) || !slices.Equal(ts.Extensions.GLTF.ExtensionsRequired, all) ||
 		ts.Root.Refine != "REPLACE" || ts.Root.Children != nil || ts.Root.Content.URI != "content/{level}/{x}/{y}.glb" ||
 		ts.Root.ImplicitTiling.SubdivisionScheme != "QUADTREE" || ts.Root.ImplicitTiling.SubtreeLevels != 8 || ts.Root.ImplicitTiling.AvailableLevels != 16 ||
@@ -214,7 +214,7 @@ func TestSingleLayout(t *testing.T) {
 		if _, err := fmt.Sscanf(name, "content/%d/", &level); err != nil {
 			t.Fatal(err)
 		}
-		if gen, credit := glbAsset(t, glb); gen != glbGenerator || credit != defaultAttribution {
+		if gen, credit := glbAsset(t, glb); gen != glbGenerator || credit != fixtureCredit {
 			t.Errorf("%s: generator %q, copyright %q", name, gen, credit)
 		}
 		shape, mesh, spz := glbParts(t, glb)

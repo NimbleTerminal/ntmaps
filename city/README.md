@@ -165,10 +165,11 @@ Gaussian splats: by default one tileset whose tiles hold both, or, with
    -bounds w,s,e,n -dem <terrarium.pmtiles>` bakes every level-8 cell the
    bounds touch, resumes from per-cell manifests, and rebakes a cell whose
    roof sidecars changed. It then builds the overview levels above the
-   cells. New datasets default to the Overture building
-   credits. Pass the complete dataset credit with `-attribution` when using
-   additional sources. Subsequent bakes and `-tileset-only` reuse the credit
-   recorded in the manifests when the flag is omitted.
+   cells. Each glb credits exactly the sources of its buildings, and each
+   `tileset.json` those of the whole dataset (see [Credits](#credits)). Add
+   a `-credit` for each other input, such as roof colours or elevation.
+   Subsequent bakes and `-tileset-only` reuse the credit recorded in the
+   manifests when neither `-credit` nor `-attribution` is given.
    `-layout single` (the default for a new dataset) or `-layout split`
    chooses the layout below. It is recorded in every cell's manifest and in
    `state/overview.json`: later bakes and `-tileset-only` keep it when the
@@ -299,7 +300,7 @@ The caveats are those of two trees that load independently:
 
 #### Both
 
-A glb names the bake version without the release (`ntmaps-buildings b5`),
+A glb names the bake version without the release (`ntmaps-buildings b6`),
 so a tile that a new release leaves unchanged is the same bytes; each
 `tileset.json` names the release too.
 
@@ -422,29 +423,65 @@ no longer made are deleted. If the overview fails, the run fails with the
 cells baked and in the dataset without levels 0 to 7, and the next run
 builds it without baking a cell.
 
-This is bake version 5, in both layouts. Version 4, which v0.7.0 wrote, had
-no features in its meshes and no overview above level 4. The vertices,
-indices and splats of a tile are otherwise what version 4 made of the same
-input. A dataset of an earlier version is refused: bake it again into a new
-`-out`.
+This is bake version 6, in both layouts. Version 5, which v0.8.0 wrote,
+gave every tile one credit naming every Overture source. Version 4, which
+v0.7.0 wrote, also had no features in its meshes and no overview above
+level 4. The vertices, indices and splats of a tile are otherwise what
+version 4 made of the same input. A dataset of an earlier version is
+refused: bake it again into a new `-out`.
 
 A cell's manifest (`state/cells/8-<x>-<y>.json`) names the dataset's
 `layout` and lists each tile with `buildings`, `splats`, `leaf` and its
 glb sizes: `bytes`, the one glb of a single dataset's tile, or
 `mesh_bytes` and `splat_bytes`, the two of a split dataset's; the sizes of
 the other layout are 0. A manifest with no `layout`, written before there
-was a choice, is a split dataset's.
+was a choice, is a split dataset's. A dataset with scoped credits records
+its `credit`, `table` (the credit table's version) and `extra` (the
+`-credit` parts, in order), and each cell's sources in `report.Sources`;
+one baked with `-attribution` records its `attribution`.
+
+### Credits
+
+Each glb's `asset.copyright` credits the buildings in it, from the sources
+that each building's row and parts name (`sources[].dataset`), by the
+credit table in `city/worldtiles/credits.go`. The credit is parts joined
+with `; `: OpenStreetMap's if a building is from it, `Overture Maps
+Foundation`, the other sources in table order, `Buildings: ODbL`, and then
+the `-credit` parts in the order given. A tile whose buildings are all
+OpenStreetMap's says
+
+```text
+© OpenStreetMap contributors; Overture Maps Foundation; Buildings: ODbL
+```
+
+An overview tile credits every cell whose buildings went into it, and each
+`tileset.json` the whole dataset: every source of every cell, as the
+cells' manifests record them. The report's `credit` line gives the
+dataset's credit.
+
+A building whose row names no source, or a source the table does not have,
+stops its cell's bake with an error naming the building. Compare the table
+with [Overture's attribution](https://docs.overturemaps.org/attribution/)
+for each new release; a new source is a new row, and a changed table a new
+`CreditTableVersion`. A `-credit` part is one line with no `;`.
+
+`-attribution` instead writes one fixed credit into every glb and
+`tileset.json`, checked against nothing. It is the whole credit, so it is
+not given with `-credit`. A run whose credit differs from the one a
+dataset's cells were baked with (scoped or fixed, the `-credit` parts or
+the credit table) is refused, unless it rebakes those cells with `-force`
+and `-bounds` covering them.
 
 ### Publishing an Overture, NAIP and Mapterhorn dataset
 
-For a deployment using all three inputs, set the credit on the first bake.
-This example uses a single line compatible with servers that reserve
-semicolons and vertical bars as separators.
+For a deployment using all three inputs, credit the roof colours and the
+elevation on the first bake; later runs keep the credits.
 
 ```sh
-credit='© OpenStreetMap contributors, Overture Maps Foundation, Microsoft, Google Open Buildings, Esri Community Maps contributors (CC BY 4.0), Qian Shi et al. (doi:10.5281/zenodo.8174931, CC BY 4.0), USGS 3D Elevation Program. Work derived from BTN 2024 ign.es (CC BY 4.0). Contains information licensed under the Open Government Licence – Vancouver from the City of Vancouver, BC, Canada. Sources are listed at docs.overturemaps.org/attribution. Buildings: ODbL. Roof colours: USDA NAIP. Elevation: © Mapterhorn (mapterhorn.com/attribution)'
 ntmaps-buildings -extract "$extract" -release "$release" -out "$out" \
-  -bounds "$bounds" -dem "$dem" -attribution "$credit"
+  -bounds "$bounds" -dem "$dem" \
+  -credit 'Roof colours: USDA NAIP' \
+  -credit 'Elevation: © Mapterhorn (mapterhorn.com/attribution)'
 ```
 
 The files a viewer needs are `tileset.json`, `content/` and `subtrees/`,

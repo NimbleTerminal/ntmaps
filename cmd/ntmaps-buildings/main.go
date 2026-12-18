@@ -76,19 +76,34 @@
 // subtrees/, or with meshes/ and splats/, is what is uploaded; state/ and
 // .tmp/ are the generator's own and are not.
 //
+// Each glb credits exactly the sources of its buildings (scoped credits):
+// the parts of the credit table in city/worldtiles/credits.go for the
+// Overture source datasets its buildings name, then the -credit parts, in
+// the order given, for what else went into the tiles (roof colours,
+// elevation). An overview tile credits the cells under it, and each
+// tileset.json the whole dataset: the sources of every cell, recorded in
+// its manifest, and the -credit parts. Parts are separated by "; ", so a
+// -credit part has no ";". A building that names no source, or one not in
+// the table, stops its cell's bake: add the source to the table. Instead,
+// -attribution gives one fixed credit for every glb and each tileset.json,
+// checked against nothing; it is the whole credit, so it is not given with
+// -credit.
+//
 // A dataset holds one release, bake version (-bake-version, by default and
-// at least worldtiles.FormatVersion, 5 for this format), layout and
-// attribution, which every manifest records. A run for another release or
-// bake version is refused (use a new -out), and so is a run with another
-// -layout; a run that names none keeps the dataset's, and a manifest
-// written before there was a choice is a split dataset's. A run with
-// another -attribution, which is in every glb, is refused unless it rebakes
-// with -force every cell baked with the old one; a rebake for changed
-// sidecars does not count. If a cell retains the old credit, the run stops
-// before rebuilding the overview or tileset indexes. Retry with the same
-// -force and -attribution flags. A glb names the bake version and not the release
-// ("ntmaps-buildings b5"), so a tile a new release leaves unchanged is the
-// same bytes; the tileset.json files and the manifests name both.
+// at least worldtiles.FormatVersion, 6 for this format), layout and credit
+// (the credit table's version and the -credit parts, or the -attribution),
+// which every manifest records. A run for another release or bake version
+// is refused (use a new -out), and so is a run with another -layout; a run
+// that names none keeps the dataset's, and a manifest written before there
+// was a choice is a split dataset's. A run that names neither -credit nor
+// -attribution keeps the dataset's credit. A run with another credit, which
+// is in every glb, is refused unless it rebakes with -force every cell
+// baked with the old one; a rebake for changed sidecars does not count. If
+// a cell retains the old credit, the run stops before rebuilding the
+// overview or tileset indexes. Retry with the same -force and credit flags.
+// A glb names the bake version and not the release ("ntmaps-buildings b6"),
+// so a tile a new release leaves unchanged is the same bytes; the
+// tileset.json files and the manifests name both.
 //
 // Ground comes from a Terrarium PMTiles DEM (-dem, a file or an http(s)
 // URL); without one every building stands on 0 m.
@@ -120,13 +135,6 @@ import (
 
 // bakeCell is worldtiles.BakeCell; tests replace it to make a cell fail.
 var bakeCell = worldtiles.BakeCell
-
-// defaultAttribution credits the building extract used by every new dataset.
-// It names every source in the buildings theme of Overture's release
-// 2026-11-18.0, so it holds for a bake of any area. For a later release,
-// compare it with docs.overturemaps.org/attribution. It has no semicolon or
-// vertical bar, which some servers reserve as separators.
-const defaultAttribution = "© OpenStreetMap contributors, Overture Maps Foundation, Microsoft, Google Open Buildings, Esri Community Maps contributors (CC BY 4.0), Qian Shi et al. (doi:10.5281/zenodo.8174931, CC BY 4.0), USGS 3D Elevation Program. Work derived from BTN 2024 ign.es (CC BY 4.0). Contains information licensed under the Open Government Licence – Vancouver from the City of Vancouver, BC, Canada. Sources are listed at docs.overturemaps.org/attribution. Buildings: ODbL."
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -166,14 +174,102 @@ func parseBounds(s string) (box, error) {
 	return b, nil
 }
 
+// runCredit is how a run credits its tiles: with scoped credits, the
+// sources of each tile's buildings and then the extra parts (credit set),
+// or with one fixed attribution (credit nil).
+type runCredit struct {
+	attribution string
+	credit      *worldtiles.ManifestCredit
+}
+
+// scopedCredit is a run with scoped credits and the extra parts.
+func scopedCredit(extra []string) runCredit {
+	return runCredit{credit: &worldtiles.ManifestCredit{Table: worldtiles.CreditTableVersion, Extra: append([]string{}, extra...)}}
+}
+
+// recordedCredit is the credit manifest m records.
+func recordedCredit(m worldtiles.Manifest) runCredit {
+	return runCredit{attribution: m.Attribution, credit: m.Credit}
+}
+
+// rule is the credit rule of a run with scoped credits, nil for one with
+// an attribution.
+func (c runCredit) rule() *worldtiles.CreditRule {
+	if c.credit == nil {
+		return nil
+	}
+	return &worldtiles.CreditRule{Extra: c.credit.Extra}
+}
+
+// equal reports whether c and d credit tiles the same way.
+func (c runCredit) equal(d runCredit) bool {
+	if (c.credit == nil) != (d.credit == nil) {
+		return false
+	}
+	if c.credit == nil {
+		return c.attribution == d.attribution
+	}
+	return c.credit.Table == d.credit.Table && slices.Equal(c.credit.Extra, d.credit.Extra)
+}
+
+// String names the credit in the flags that give it: `-attribution "…"`,
+// or scoped credits with the credit table's version and the -credit parts.
+func (c runCredit) String() string {
+	if c.credit == nil {
+		return fmt.Sprintf("-attribution %q", c.attribution)
+	}
+	parts := "no -credit"
+	if len(c.credit.Extra) > 0 {
+		quoted := make([]string, len(c.credit.Extra))
+		for i, e := range c.credit.Extra {
+			quoted[i] = fmt.Sprintf("-credit %q", e)
+		}
+		parts = strings.Join(quoted, " ")
+	}
+	return fmt.Sprintf("scoped credits, credit table %d, and %s", c.credit.Table, parts)
+}
+
+// datasetCredit is the credit of the dataset of manifests ms: the
+// attribution, or with scoped credits the credit of the sources of every
+// cell.
+func (c runCredit) datasetCredit(ms []worldtiles.Manifest) string {
+	rule := c.rule()
+	if rule == nil {
+		return c.attribution
+	}
+	var all worldtiles.Sources
+	for _, m := range ms {
+		all |= m.Report.Sources
+	}
+	return rule.Credit(all)
+}
+
+// overviewOptions are the overview options of a run that credits with c
+// the dataset of manifests ms: with scoped credits, each overview tile
+// credits the sources the manifests of the cells under it record.
+func (c runCredit) overviewOptions(o worldtiles.OverviewOptions, ms []worldtiles.Manifest) worldtiles.OverviewOptions {
+	rule := c.rule()
+	if rule == nil {
+		o.Copyright = c.attribution
+		return o
+	}
+	// Read only once built, so safe from the overview's goroutines.
+	sources := make(map[worldtiles.Tile]worldtiles.Sources, len(ms))
+	for _, m := range ms {
+		sources[m.Cell] = m.Report.Sources
+	}
+	o.Credit, o.CellSources = rule, func(cell worldtiles.Tile) worldtiles.Sources { return sources[cell] }
+	return o
+}
+
 // checkManifests refuses a dataset baked for another release or bake
 // version: its tiles would be mixed with this run's. It refuses one with
-// cells baked with another attribution, which is written into every glb,
-// unless this run rebakes each of those cells: rebake holds the cells
-// inside -bounds when -force is given. A cell rebaked only because its
-// roof sidecars changed is not in rebake, so its attribution must already
-// match the run's.
-func checkManifests(ms []worldtiles.Manifest, out, release string, bakeVersion int, attribution string, rebake map[worldtiles.Tile]bool) error {
+// cells baked with another credit (another mode, credit table, -credit
+// parts or -attribution), which is written into every glb, unless this run
+// rebakes each of those cells: rebake holds the cells inside -bounds when
+// -force is given. A cell rebaked only because its roof sidecars changed
+// is not in rebake, so its credit must already match the run's.
+func checkManifests(ms []worldtiles.Manifest, out, release string, bakeVersion int, credit runCredit, rebake map[worldtiles.Tile]bool) error {
 	for _, m := range ms {
 		if m.Release != release || m.BakeVersion != bakeVersion {
 			return fmt.Errorf("%s holds cells baked for release %s bake version %d (%s), not release %s bake version %d: use a new -out for a new release or bake version",
@@ -181,9 +277,9 @@ func checkManifests(ms []worldtiles.Manifest, out, release string, bakeVersion i
 		}
 	}
 	for _, m := range ms {
-		if m.Attribution != attribution && !rebake[m.Cell] {
-			return fmt.Errorf("%s holds cells baked with attribution %q (%s), not this run's -attribution %q: the attribution is in every glb, so rebake those cells with -force and -bounds covering them, or use a new -out",
-				out, m.Attribution, worldtiles.ManifestPath(out, m.Cell), attribution)
+		if recorded := recordedCredit(m); !recorded.equal(credit) && !rebake[m.Cell] {
+			return fmt.Errorf("%s holds cells baked with %s (%s), not this run's %s: the credit is in every glb, so rebake those cells with -force and -bounds covering them, or use a new -out",
+				out, recorded, worldtiles.ManifestPath(out, m.Cell), credit)
 		}
 	}
 	return nil
@@ -241,7 +337,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	dem := flags.String("dem", "", "Terrarium PMTiles DEM, a file or an http(s) URL; empty stands every building on 0 m")
 	release := flags.String("release", "", "Overture release, recorded in the manifests (required)")
 	bakeVersion := flags.Int("bake-version", worldtiles.FormatVersion, fmt.Sprintf("bake version, recorded in the manifests; at least %d, the format this code writes", worldtiles.FormatVersion))
-	attribution := flags.String("attribution", defaultAttribution, "dataset credit for every glb and each tileset.json (existing datasets keep their recorded credit by default)")
+	attribution := flags.String("attribution", "", "one fixed credit for every glb and each tileset.json, in place of scoped credits, which credit each tile with the sources of its buildings and the -credit parts; not given with -credit. An existing dataset keeps its recorded credit unless -attribution or -credit is given; an empty -attribution asks for scoped credits")
+	var extraCredits []string
+	flags.Func("credit", "a credit part for what else went into the tiles, such as 'Roof colours: USDA NAIP', after the building sources' credits; repeat it for more parts, which are credited in the order given. A part is one line with no \";\"", func(s string) error {
+		if err := worldtiles.CheckCreditPart(s); err != nil {
+			return err
+		}
+		extraCredits = append(extraCredits, s)
+		return nil
+	})
 	layoutFlag := flags.String("layout", "", "dataset layout: single, one tileset whose tiles hold meshes and splats together (tileset.json, content/, subtrees/), or split, a mesh tileset and a splat tileset under a root that names both (tileset.json, meshes/, splats/), for CesiumJS; a new dataset is single, and an existing one keeps its recorded layout and refuses another")
 	workers := flags.Int("workers", runtime.NumCPU(), "bake cells baked at once")
 	force := flags.Bool("force", false, "rebake cells that already have a manifest, not only those whose roof sidecars changed; a cell's old tiles are replaced once its new bake has succeeded")
@@ -280,6 +384,16 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if *workers < 1 {
 		return fail(2, fmt.Errorf("-workers %d: want 1 or more", *workers))
 	}
+	attributionGiven := false
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "attribution" {
+			attributionGiven = true
+		}
+	})
+	// The attribution is the whole credit: the -credit parts would be lost.
+	if *attribution != "" && len(extraCredits) > 0 {
+		return fail(2, errors.New("-credit and -attribution: -attribution is the whole credit of every tile, so the -credit parts would be dropped; put them in the -attribution, or omit it for scoped credits"))
+	}
 	var layout worldtiles.Layout // "" until the dataset's is known
 	if *layoutFlag != "" {
 		var err error
@@ -299,8 +413,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "needs       %s\n", extractNeeds(extractDir, cells))
 	}
 
-	// A release, bake-version, layout or attribution mismatch is caught
-	// here, before anything is written.
+	// A release, bake-version, layout or credit mismatch is caught here,
+	// before anything is written.
 	old, err := worldtiles.ReadManifests(*out)
 	if err != nil {
 		return fail(1, err)
@@ -320,33 +434,40 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case layout == "":
 		layout = worldtiles.Single
 	}
-	// Resuming an existing dataset preserves its credit, including datasets
-	// created by an older binary with a different default.
-	if len(old) > 0 {
-		explicit := false
-		flags.Visit(func(f *flag.Flag) {
-			if f.Name == "attribution" {
-				explicit = true
-			}
-		})
-		if !explicit {
-			*attribution = old[0].Attribution
-		}
+	// A run that names no credit keeps an existing dataset's: its mode and
+	// -credit parts, or its attribution. Its credit table is this code's,
+	// so a dataset baked with another is refused below.
+	credit := runCredit{attribution: *attribution}
+	switch {
+	case len(old) > 0 && !attributionGiven && len(extraCredits) == 0 && old[0].Credit != nil:
+		credit = scopedCredit(old[0].Credit.Extra)
+	case len(old) > 0 && !attributionGiven && len(extraCredits) == 0:
+		credit = runCredit{attribution: old[0].Attribution}
+	case *attribution == "":
+		credit = scopedCredit(extraCredits)
 	}
-	meta := worldtiles.TilesetMeta{Copyright: *attribution, Generator: gen}
 	rebake := map[worldtiles.Tile]bool{}
 	if *force {
 		for _, cell := range cells {
 			rebake[cell] = true
 		}
 	}
-	if err := checkManifests(old, *out, *release, *bakeVersion, *attribution, rebake); err != nil {
+	if err := checkManifests(old, *out, *release, *bakeVersion, credit, rebake); err != nil {
 		return fail(1, err)
 	}
-	overviewOpts := worldtiles.OverviewOptions{Copyright: *attribution, Generator: glbGen, Layout: layout, Workers: *workers}
+	// The parts a dataset records go into every glb and tileset.json too.
+	if credit.credit != nil {
+		for _, part := range credit.credit.Extra {
+			if err := worldtiles.CheckCreditPart(part); err != nil {
+				return fail(1, fmt.Errorf("%s records -credit parts that are not credit parts (%w): give the -credit parts, and rebake its cells with -force", *out, err))
+			}
+		}
+	}
+	overviewOpts := worldtiles.OverviewOptions{Generator: glbGen, Layout: layout, Workers: *workers}
 	if *tilesetOnly {
-		ov := buildOverview(ctx, *out, old, overviewOpts)
-		if err := worldtiles.WriteTileset(*out, layout, old, ov.tiles, meta); err != nil {
+		ov := buildOverview(ctx, *out, old, credit.overviewOptions(overviewOpts, old))
+		datasetCredit := credit.datasetCredit(old)
+		if err := worldtiles.WriteTileset(*out, layout, old, ov.tiles, worldtiles.TilesetMeta{Copyright: datasetCredit, Generator: gen}); err != nil {
 			return fail(1, err)
 		}
 		rewritten := "tileset.json and the subtrees"
@@ -355,7 +476,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintf(stdout, "tileset     %s rewritten from %d manifests\n", rewritten, len(old))
 		fmt.Fprintln(stdout, ov.line())
-		printDataset(stdout, *out, layout, old, ov.tiles)
+		printDataset(stdout, *out, layout, old, ov.tiles, datasetCredit)
 		if ov.err != nil {
 			return fail(1, ov.failure())
 		}
@@ -384,7 +505,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 
 	b := &baker{
 		out: *out, extract: extractDir, roofs: roofsDir(extractDir), release: *release, bakeVersion: *bakeVersion, allowMissing: *allowMissing,
-		opts: worldtiles.BakeOptions{Ground: ground, Copyright: *attribution, Generator: glbGen, Layout: layout},
+		opts: worldtiles.BakeOptions{Ground: ground, Generator: glbGen, Layout: layout},
+	}
+	if b.opts.Credit = credit.rule(); b.opts.Credit == nil {
+		b.opts.Copyright = credit.attribution
 	}
 	stats := newRunStats(layout)
 	stats.allowMissing = *allowMissing
@@ -452,20 +576,23 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 
 	code := 0
 	var ov overviewResult
+	var datasetCredit string
 	all, err := worldtiles.ReadManifests(*out)
 	if err == nil {
 		// A failed or interrupted rebake can leave old credits on disk.
 		// Only completed manifests count now, regardless of -force.
-		err = checkManifests(all, *out, *release, *bakeVersion, *attribution, nil)
+		err = checkManifests(all, *out, *release, *bakeVersion, credit, nil)
 	}
 	if err == nil {
 		// Baking a cell removed the overview's record, so no record means
 		// the overview is not the cells' as they are now.
 		if ov = keptOverview(*out, layout); !ov.kept {
-			ov = buildOverview(ctx, *out, all, overviewOpts)
+			ov = buildOverview(ctx, *out, all, credit.overviewOptions(overviewOpts, all))
 			stats.addOverview(ov.tiles)
 		}
-		err = worldtiles.WriteTileset(*out, layout, all, ov.tiles, meta)
+		// The dataset's credit is of every cell, baked now or before.
+		datasetCredit = credit.datasetCredit(all)
+		err = worldtiles.WriteTileset(*out, layout, all, ov.tiles, worldtiles.TilesetMeta{Copyright: datasetCredit, Generator: gen})
 	}
 	if err := os.RemoveAll(tmp); err != nil {
 		fmt.Fprintln(stderr, "ntmaps-buildings:", err)
@@ -474,7 +601,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		printCells(stdout, stats, gen)
 		return fail(1, err)
 	}
-	printReport(stdout, stats, *out, all, ov, gen, time.Since(start))
+	printReport(stdout, stats, *out, all, ov, gen, datasetCredit, time.Since(start))
 	if ov.err != nil {
 		fmt.Fprintln(stderr, "ntmaps-buildings:", ov.failure())
 		code = 1
@@ -646,6 +773,9 @@ func (b *baker) bake(ctx context.Context, cell worldtiles.Tile) cellResult {
 		r.sources = buildingSources(cell, buildings, features)
 		r.orphans = orphanParts(cell, features)
 		m := worldtiles.Manifest{Release: b.release, BakeVersion: b.bakeVersion, Layout: b.layout(), Attribution: b.opts.Copyright, RoofsSHA256: roofsSum, Cell: cell, Report: rep}
+		if b.opts.Credit != nil {
+			m.Credit = scopedCredit(b.opts.Credit.Extra).credit
+		}
 		m.ExtractAbsent = slices.Sorted(slices.Values(r.absent))
 		for _, t := range results {
 			m.Tiles = append(m.Tiles, t.ManifestTile())

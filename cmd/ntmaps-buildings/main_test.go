@@ -38,8 +38,8 @@ const (
 	release = "2026-11-18.0"
 	// generator is what each tileset.json names, and glbGenerator what
 	// each glb does: the bake version without the release.
-	generator    = "ntmaps-buildings 2026-11-18.0 b5"
-	glbGenerator = "ntmaps-buildings b5"
+	generator    = "ntmaps-buildings 2026-11-18.0 b6"
+	glbGenerator = "ntmaps-buildings b6"
 	fixtureBox   = "-73.56,41.04,-73.52,41.07"
 )
 
@@ -57,6 +57,16 @@ var (
 )
 
 const fixtureTiles = worldtiles.MinMeshLevel - worldtiles.MinContentLevel + 1
+
+// fixtureSources are the sources of the fixture's four buildings
+// (fixtureRows): a and d are OpenStreetMap's, b is OpenStreetMap's and
+// Microsoft's, and c is Esri's.
+const fixtureSources = worldtiles.OSM | worldtiles.Microsoft | worldtiles.Esri
+
+// fixtureCredit is the credit of the fixture's dataset baked with no -credit
+// and no -attribution, and of each of its tiles, which all hold the four
+// buildings.
+var fixtureCredit = worldtiles.CreditRule{}.Credit(fixtureSources)
 
 // testKinds are the two tilesets.
 var testKinds = []worldtiles.Kind{worldtiles.Meshes, worldtiles.Splats}
@@ -94,13 +104,20 @@ func writeFile(t *testing.T, path string, data []byte) {
 	}
 }
 
+// fixtureRows is the fixture extract, with building c's row naming a
+// source: the shared fixture's names none, which a bake with scoped credits
+// refuses, and every Overture row names one.
 func fixtureRows(t *testing.T) []byte {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("..", "..", "city", "worldtiles", "testdata", "extract_small.ndjson"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return raw
+	const none = `"id":"c","type":"building","building_id":null,"is_underground":false,"has_parts":false,"sources":null`
+	if bytes.Count(raw, []byte(none)) != 1 {
+		t.Fatal("the fixture's building c no longer names no source")
+	}
+	return bytes.Replace(raw, []byte(none), []byte(strings.TrimSuffix(none, "null")+`["Esri Community Maps"]`), 1)
 }
 
 // fixtureNeeds is the extract files the fixture's bake cell needs.
@@ -214,7 +231,8 @@ func subtrees(t *testing.T, out string) map[string][]byte {
 }
 
 // checkTileset checks that out holds the three tileset.json files, each
-// naming the generator and the default attribution: the root, which names
+// naming the generator and the dataset's credit, that of the sources its
+// manifests record with no -credit: the root, which names
 // the two tilesets as external tilesets, and each tileset's, an implicit
 // quadtree refined by replacement that declares its glbs' extensions. It
 // checks that every subtree file is a subtree and returns the subtree
@@ -231,7 +249,11 @@ func checkTileset(t *testing.T, out string) []string {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
-	wantAsset := asset{"1.1", defaultAttribution, generator}
+	var sources worldtiles.Sources
+	for _, m := range manifests(t, out) {
+		sources |= m.Report.Sources
+	}
+	wantAsset := asset{"1.1", worldtiles.CreditRule{}.Credit(sources), generator}
 	var root struct {
 		Asset asset
 		Root  struct {
@@ -369,7 +391,8 @@ func TestBakeAndResume(t *testing.T) {
 		t.Fatalf("%d manifests, want 1", len(ms))
 	}
 	m := ms[0]
-	if m.Release != release || m.BakeVersion != 5 || m.Attribution != defaultAttribution || m.Cell != fixtureCell || m.RoofsSHA256 != "" {
+	if m.Release != release || m.BakeVersion != 6 || m.Attribution != "" || !reflect.DeepEqual(m.Credit, &worldtiles.ManifestCredit{Table: 1, Extra: []string{}}) ||
+		m.Cell != fixtureCell || m.RoofsSHA256 != "" || m.Report.Sources != fixtureSources {
 		t.Fatalf("manifest %+v", m)
 	}
 	if len(m.Tiles) != fixtureTiles {
@@ -404,7 +427,7 @@ func TestBakeAndResume(t *testing.T) {
 			t.Fatalf("%s: present %v, %d bytes, manifest says %d", p, ok, len(glb), size)
 		}
 		// A glb names the bake version and not the release.
-		if gen, cr := glbAsset(t, glb); gen != glbGenerator || cr != defaultAttribution {
+		if gen, cr := glbAsset(t, glb); gen != glbGenerator || cr != fixtureCredit {
 			t.Errorf("%s: generator %q, copyright %q", p, gen, cr)
 		}
 		total += size
@@ -429,7 +452,7 @@ func TestBakeAndResume(t *testing.T) {
 		"1 baked", "0 skipped", "0 failed",
 		"4 buildings in 5 tiles, "+strconv.Itoa(total)+" bytes, "+strconv.Itoa(total/4)+" bytes per building", "2 recorded, 1 from floors, 1 default",
 		"ground      4 buildings on ground 0 m (no DEM value at their centres)\n", "3 OpenStreetMap", "1 Microsoft ML Buildings",
-		"4 files read, 0 absent", "buildings per second",
+		"4 files read, 0 absent", "buildings per second", "\ncredit      "+fixtureCredit+"\n",
 		"1 rows with bad geometry, 1 rows underground", "1 orphan parts",
 		"\nleaves      1 at level 12, 0 at level 13, 0 at level 14, 0 at level 15\n")
 	// Each tileset's levels and total, the splats written and the largest
@@ -488,7 +511,7 @@ func TestBakeAndResume(t *testing.T) {
 	// The dataset's totals are the same: everything there is to upload.
 	wantContains(t, "second report", stdout, "0 baked", "1 skipped", "0 buildings in 0 tiles",
 		fmt.Sprintf("\ndataset     1 cells, 4 buildings; meshes: 1 tile, %d bytes; splats: 12 tiles, %d bytes\n", leaf.MeshBytes, splatBytes+overview),
-		uploadLine(t, out, 4),
+		uploadLine(t, out, 4), "\ncredit      "+fixtureCredit+"\n",
 		"\nsplats      0 written\n", "\nlargest     none\n", "\nmeshes all  0 tiles, 0 bytes\n", "\nsplats all  0 tiles, 0 bytes, 0 splats\n",
 		"\nleaves      0 at level 12, 0 at level 13, 0 at level 14, 0 at level 15\n")
 	if strings.Contains(stdout, "\nsplats L") || strings.Contains(stdout, "\nmeshes L") {
@@ -626,7 +649,7 @@ func TestReleaseMismatch(t *testing.T) {
 		wants []string
 	}{
 		{"release", []string{"-release", "2026-12-17.0"}, []string{release, "2026-12-17.0", "new -out"}},
-		{"bake version", []string{"-bake-version", "6"}, []string{"bake version 5", "bake version 6", "new -out"}},
+		{"bake version", []string{"-bake-version", "7"}, []string{"bake version 6", "bake version 7", "new -out"}},
 		{"tileset only", []string{"-release", "2026-12-17.0", "-tileset-only"}, []string{"new -out"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -642,9 +665,9 @@ func TestReleaseMismatch(t *testing.T) {
 	}
 }
 
-// The attribution is in every glb, so a dataset is not mixed: a run with
-// another -attribution is refused unless it rebakes, with -force, every
-// cell baked with the old one.
+// The credit is in every glb, so a dataset is not mixed: a run with an
+// -attribution on a dataset of scoped credits, or the other way round, is
+// refused unless it rebakes, with -force, every cell baked the other way.
 func TestAttributionMismatch(t *testing.T) {
 	const other = "© Other Mapmakers; roof | elevation"
 	extract, out := extractDir(t), t.TempDir()
@@ -665,7 +688,7 @@ func TestAttributionMismatch(t *testing.T) {
 			if code != 1 {
 				t.Fatalf("exit %d, want 1\n%s%s", code, stdout, stderr)
 			}
-			wantContains(t, "stderr", stderr, strconv.Quote(defaultAttribution), strconv.Quote(other),
+			wantContains(t, "stderr", stderr, "baked with scoped credits, credit table 1, and no -credit", "not this run's -attribution "+strconv.Quote(other),
 				worldtiles.ManifestPath(out, fixtureCell), "-force", "new -out")
 			if !reflect.DeepEqual(files(t, out, ""), before) {
 				t.Error("the refused run changed the dataset")
@@ -676,7 +699,7 @@ func TestAttributionMismatch(t *testing.T) {
 	// -force over the cell rebakes it with the new attribution.
 	mustBake(t, bakeArgs(extract, out, "-attribution", other, "-force")...)
 	ms := manifests(t, out)
-	if len(ms) != 1 || ms[0].Attribution != other || len(ms[0].Tiles) != fixtureTiles {
+	if len(ms) != 1 || ms[0].Attribution != other || ms[0].Credit != nil || ms[0].Report.Sources != 0 || len(ms[0].Tiles) != fixtureTiles {
 		t.Fatalf("manifests %+v", ms)
 	}
 	if len(glbPaths(ms[0])) != fixtureTiles {
@@ -699,11 +722,32 @@ func TestAttributionMismatch(t *testing.T) {
 	}
 	// Omission preserves the recorded credit on resume and metadata rebuild.
 	mustBake(t, bakeArgs(extract, out)...)
-	mustBake(t, "-out", out, "-release", release, "-tileset-only")
-	// Explicitly requesting the old default is still a mismatch.
-	if code, stdout, stderr := cli(context.Background(), bakeArgs(extract, out, "-attribution", defaultAttribution)...); code != 1 {
-		t.Fatalf("default attribution after the rebake: exit %d, want 1\n%s%s", code, stdout, stderr)
+	stdout, _ := mustBake(t, "-out", out, "-release", release, "-tileset-only")
+	wantContains(t, "report", stdout, "\ncredit      "+other+"\n")
+	// Asking for scoped credits, with a -credit or an empty -attribution, is
+	// a mismatch now.
+	before = files(t, out, "")
+	for name, args := range map[string][]string{
+		"-credit":            {"-credit", "Roof colours: USDA NAIP"},
+		"empty -attribution": {"-attribution", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			code, stdout, stderr := cli(context.Background(), bakeArgs(extract, out, args...)...)
+			if code != 1 {
+				t.Fatalf("exit %d, want 1\n%s%s", code, stdout, stderr)
+			}
+			wantContains(t, "stderr", stderr, "baked with -attribution "+strconv.Quote(other), "not this run's scoped credits, credit table 1, and ", "-force", "new -out")
+			if !reflect.DeepEqual(files(t, out, ""), before) {
+				t.Error("the refused run changed the dataset")
+			}
+		})
 	}
+	// -force with an empty -attribution goes back to scoped credits.
+	mustBake(t, bakeArgs(extract, out, "-attribution", "", "-force")...)
+	if ms := manifests(t, out); len(ms) != 1 || ms[0].Attribution != "" || ms[0].Credit == nil || ms[0].Report.Sources != fixtureSources {
+		t.Fatalf("manifests %+v", ms)
+	}
+	checkTileset(t, out)
 }
 
 func TestPartialAttributionRebake(t *testing.T) {
@@ -747,6 +791,279 @@ func TestPartialAttributionRebake(t *testing.T) {
 				t.Error("retry did not rebuild the overview")
 			}
 		})
+	}
+}
+
+// The -credit parts the tests give.
+const (
+	roofsCredit     = "Roof colours: USDA NAIP"
+	elevationCredit = "Elevation: © Mapterhorn (mapterhorn.com/attribution)"
+)
+
+// datasetCopyrights reads the asset.copyright of each of the three
+// tileset.json files of a split dataset, by name.
+func datasetCopyrights(t *testing.T, out string) map[string]string {
+	t.Helper()
+	got := map[string]string{}
+	for _, name := range []string{"tileset.json", "meshes/tileset.json", "splats/tileset.json"} {
+		var ts struct{ Asset struct{ Copyright string } }
+		raw, err := os.ReadFile(filepath.Join(out, filepath.FromSlash(name)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(raw, &ts); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		got[name] = ts.Asset.Copyright
+	}
+	return got
+}
+
+// wantCopyrights checks that each tileset.json of the split dataset in out
+// says credit.
+func wantCopyrights(t *testing.T, out, credit string) {
+	t.Helper()
+	for name, got := range datasetCopyrights(t, out) {
+		if got != credit {
+			t.Errorf("%s copyright %q, want %q", name, got, credit)
+		}
+	}
+}
+
+// glbCopyrights maps each glb of the split dataset in out to its copyright.
+func glbCopyrights(t *testing.T, out string) map[string]string {
+	t.Helper()
+	got := map[string]string{}
+	for name, glb := range content(t, out) {
+		_, got[name] = glbAsset(t, glb)
+	}
+	return got
+}
+
+// Without -attribution a dataset credits exactly its buildings' sources,
+// then the -credit parts in order: each tile the buildings centred in it,
+// each overview tile the cells under it, and the dataset all its cells. The
+// manifests record the rule and each cell's sources, and no attribution.
+func TestRunScopedCredit(t *testing.T) {
+	extract, out := extractDir(t), t.TempDir()
+	// The cell west of the fixture's holds one building, Google's alone
+	// (TestResumeRebakesOnSidecarChange); both cells are under the same
+	// overview tiles.
+	west := worldtiles.Tile{Level: worldtiles.BakeLevel, X: fixtureCell.X - 1, Y: fixtureCell.Y}
+	writeFile(t, inRelease(extract, "c_-75_41.ndjson.gz"), gzipped(t, []byte(strings.Replace(westRow, `["OpenStreetMap"]`, `["Google Open Buildings"]`, 1))))
+	writeFile(t, inRelease(extract, "c_-76_41.ndjson.gz"), nil)
+	writeFile(t, inRelease(extract, "c_-76_40.ndjson.gz"), nil)
+	stdout, _ := mustBake(t, bakeArgs(extract, out, "-bounds", "-74.6,41.04,-73.52,41.07", "-credit", roofsCredit)...)
+
+	rule := worldtiles.CreditRule{Extra: []string{roofsCredit}}
+	fixture, google, all := rule.Credit(fixtureSources), rule.Credit(worldtiles.Google), rule.Credit(fixtureSources|worldtiles.Google)
+	if want := "© OpenStreetMap contributors; Overture Maps Foundation; Microsoft; Esri Community Maps contributors (CC BY 4.0); Buildings: ODbL; " + roofsCredit; fixture != want {
+		t.Fatalf("the fixture's credit %q, want %q", fixture, want)
+	}
+	if want := "Overture Maps Foundation; Google Open Buildings (CC BY 4.0); Buildings: ODbL; " + roofsCredit; google != want {
+		t.Fatalf("the west cell's credit %q, want %q", google, want)
+	}
+	wantCopyrights(t, out, all)
+	wantContains(t, "report", stdout, "\ncredit      "+all+"\n")
+
+	ms := manifests(t, out)
+	if len(ms) != 2 || ms[0].Cell != west || ms[1].Cell != fixtureCell {
+		t.Fatalf("manifests %+v", ms)
+	}
+	cellCredit := map[worldtiles.Tile]string{}
+	for i, src := range []worldtiles.Sources{worldtiles.Google, fixtureSources} {
+		m := ms[i]
+		if m.Attribution != "" || !reflect.DeepEqual(m.Credit, &worldtiles.ManifestCredit{Table: 1, Extra: []string{roofsCredit}}) || m.Report.Sources != src {
+			t.Errorf("manifest %+v", m)
+		}
+		cellCredit[m.Cell] = rule.Credit(src)
+		raw, err := os.ReadFile(worldtiles.ManifestPath(out, m.Cell))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(raw, []byte(`"attribution"`)) {
+			t.Errorf("%s records an attribution:\n%s", worldtiles.ManifestPath(out, m.Cell), raw)
+		}
+	}
+	// A cell's tiles credit its buildings alone; the overview tiles, above
+	// both cells, credit both.
+	glbs := glbCopyrights(t, out)
+	if len(glbs) != 2*fixtureTiles+fixtureOverviewTiles {
+		t.Fatalf("glbs %v", slices.Sorted(maps.Keys(glbs)))
+	}
+	for _, m := range ms {
+		for p := range glbPaths(m) {
+			if glbs[p] != cellCredit[m.Cell] {
+				t.Errorf("%s: copyright %q, want %q", p, glbs[p], cellCredit[m.Cell])
+			}
+			delete(glbs, p)
+		}
+	}
+	for _, ot := range overviewTiles(t, out) {
+		p := worldtiles.ContentPath(worldtiles.Splats, ot.Tile())
+		if glbs[p] != all {
+			t.Errorf("overview %s: copyright %q, want %q", p, glbs[p], all)
+		}
+		delete(glbs, p)
+	}
+	if len(glbs) != 0 {
+		t.Errorf("glbs of no cell or overview tile: %v", glbs)
+	}
+}
+
+// A run that names neither -credit nor -attribution keeps a dataset's
+// recorded -credit parts, in order: a resume, a -tileset-only run and a
+// -force rebake all give the same credits.
+func TestRunCreditInherited(t *testing.T) {
+	extract, out := extractDir(t), t.TempDir()
+	mustBake(t, bakeArgs(extract, out, "-credit", roofsCredit, "-credit", elevationCredit)...)
+	want := worldtiles.CreditRule{Extra: []string{roofsCredit, elevationCredit}}.Credit(fixtureSources)
+	wantCopyrights(t, out, want)
+	before := files(t, out, "")
+
+	stdout, _ := mustBake(t, bakeArgs(extract, out)...)
+	wantContains(t, "resume report", stdout, "1 skipped", "\ncredit      "+want+"\n")
+	if !reflect.DeepEqual(files(t, out, ""), before) {
+		t.Error("the resumed run changed the dataset")
+	}
+
+	for _, name := range []string{"tileset.json", "meshes/tileset.json", "splats/tileset.json"} {
+		if err := os.Remove(filepath.Join(out, filepath.FromSlash(name))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stdout, _ = mustBake(t, "-out", out, "-release", release, "-tileset-only")
+	wantContains(t, "-tileset-only report", stdout, "\ncredit      "+want+"\n")
+	if !reflect.DeepEqual(files(t, out, ""), before) {
+		t.Error("-tileset-only did not rebuild the same dataset")
+	}
+
+	mustBake(t, bakeArgs(extract, out, "-force")...)
+	wantCopyrights(t, out, want)
+	for name, cr := range glbCopyrights(t, out) {
+		if cr != want {
+			t.Errorf("%s: copyright %q after -force, want %q", name, cr, want)
+		}
+	}
+	if ms := manifests(t, out); len(ms) != 1 || !reflect.DeepEqual(ms[0].Credit, &worldtiles.ManifestCredit{Table: 1, Extra: []string{roofsCredit, elevationCredit}}) {
+		t.Fatalf("manifests %+v", ms)
+	}
+}
+
+// Other -credit parts, or another credit table, are refused as another
+// -attribution is, unless the run rebakes every cell with -force.
+func TestRunCreditMismatch(t *testing.T) {
+	extract, out := extractDir(t), t.TempDir()
+	mustBake(t, bakeArgs(extract, out, "-credit", roofsCredit)...)
+	before := files(t, out, "")
+	southBox := "-73.56,40.70,-73.52,40.75"
+	for _, c := range []struct {
+		name, want string
+		args       []string
+	}{
+		{"another -credit", `scoped credits, credit table 1, and -credit "Other"`, []string{"-credit", "Other"}},
+		{"tileset only", `scoped credits, credit table 1, and -credit "Other"`, []string{"-credit", "Other", "-tileset-only"}},
+		{"one more -credit", `scoped credits, credit table 1, and -credit "Roof colours: USDA NAIP" -credit "Other"`, []string{"-credit", roofsCredit, "-credit", "Other"}},
+		{"another cell with -force", `scoped credits, credit table 1, and -credit "Other"`, []string{"-credit", "Other", "-force", "-bounds", southBox}},
+		{"-attribution", `-attribution "© Test"`, []string{"-attribution", "© Test"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			code, stdout, stderr := cli(context.Background(), bakeArgs(extract, out, c.args...)...)
+			if code != 1 {
+				t.Fatalf("exit %d, want 1\n%s%s", code, stdout, stderr)
+			}
+			wantContains(t, "stderr", stderr, out+" holds cells baked with scoped credits, credit table 1, and -credit "+strconv.Quote(roofsCredit)+" ("+worldtiles.ManifestPath(out, fixtureCell)+")",
+				"not this run's "+c.want, "-force", "new -out")
+			if !reflect.DeepEqual(files(t, out, ""), before) {
+				t.Error("the refused run changed the dataset")
+			}
+		})
+	}
+
+	// A cell baked with another credit table.
+	path := worldtiles.ManifestPath(out, fixtureCell)
+	raw := before["state/cells/"+cellName(fixtureCell)+".json"]
+	writeFile(t, path, bytes.Replace(raw, []byte(`"table": 1,`), []byte(`"table": 2,`), 1))
+	code, stdout, stderr := cli(context.Background(), bakeArgs(extract, out)...)
+	if code != 1 {
+		t.Fatalf("another table: exit %d, want 1\n%s%s", code, stdout, stderr)
+	}
+	wantContains(t, "stderr", stderr, "baked with scoped credits, credit table 2, and -credit "+strconv.Quote(roofsCredit), "not this run's scoped credits, credit table 1, and -credit "+strconv.Quote(roofsCredit))
+	writeFile(t, path, raw)
+
+	// -force over the cell rebakes it with the new parts.
+	mustBake(t, bakeArgs(extract, out, "-credit", "Other", "-force")...)
+	want := worldtiles.CreditRule{Extra: []string{"Other"}}.Credit(fixtureSources)
+	wantCopyrights(t, out, want)
+	for name, cr := range glbCopyrights(t, out) {
+		if cr != want {
+			t.Errorf("%s: copyright %q, want %q", name, cr, want)
+		}
+	}
+	if ms := manifests(t, out); len(ms) != 1 || !reflect.DeepEqual(ms[0].Credit, &worldtiles.ManifestCredit{Table: 1, Extra: []string{"Other"}}) {
+		t.Fatalf("manifests %+v", ms)
+	}
+}
+
+// A -credit part that is not one credit part, or a -credit beside an
+// -attribution, which is the whole credit, is a usage error, before
+// anything is written.
+func TestRunCreditFlags(t *testing.T) {
+	extract, out := extractDir(t), t.TempDir()
+	for name, c := range map[string]struct {
+		args []string
+		want string
+	}{
+		"separator":          {[]string{"-credit", "a; b"}, `"a; b"`},
+		"blank":              {[]string{"-credit", "  "}, "-credit"},
+		"empty":              {[]string{"-credit", ""}, "-credit"},
+		"two lines":          {[]string{"-credit", "a\nb"}, "-credit"},
+		"one bad of two":     {[]string{"-credit", roofsCredit, "-credit", "a;b"}, `"a;b"`},
+		"with -attribution":  {[]string{"-credit", "X", "-attribution", "Y"}, "-attribution"},
+		"tileset only":       {[]string{"-credit", "a; b", "-tileset-only"}, `"a; b"`},
+		"-attribution first": {[]string{"-attribution", "Y", "-credit", "X", "-tileset-only"}, "-credit"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			code, stdout, stderr := cli(context.Background(), bakeArgs(extract, out, c.args...)...)
+			if code != 2 {
+				t.Fatalf("exit %d, want 2\n%s%s", code, stdout, stderr)
+			}
+			wantContains(t, "stderr", stderr, c.want)
+		})
+	}
+	if got := files(t, out, ""); len(got) != 0 {
+		t.Errorf("usage errors wrote %v", slices.Sorted(maps.Keys(got)))
+	}
+}
+
+// -attribution is one fixed credit for every glb and each tileset.json,
+// checked against nothing, as before scoped credits.
+func TestRunAttributionOverride(t *testing.T) {
+	extract, out := extractDir(t), t.TempDir()
+	stdout, _ := mustBake(t, bakeArgs(extract, out, "-attribution", "© Test")...)
+	wantCopyrights(t, out, "© Test")
+	wantContains(t, "report", stdout, "\ncredit      © Test\n")
+	glbs := glbCopyrights(t, out)
+	if len(glbs) != fixtureTiles+fixtureOverviewTiles {
+		t.Fatalf("glbs %v", slices.Sorted(maps.Keys(glbs)))
+	}
+	for name, cr := range glbs {
+		if cr != "© Test" {
+			t.Errorf("%s: copyright %q, want %q", name, cr, "© Test")
+		}
+	}
+	if ms := manifests(t, out); len(ms) != 1 || ms[0].Attribution != "© Test" || ms[0].Credit != nil || ms[0].Report.Sources != 0 {
+		t.Fatalf("manifests %+v", ms)
+	}
+	// Override mode checks no source: a building that names none bakes.
+	raw, err := os.ReadFile(filepath.Join("..", "..", "city", "worldtiles", "testdata", "extract_small.ndjson"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, inRelease(extract, "c_-74_41.ndjson.gz"), gzipped(t, raw))
+	mustBake(t, bakeArgs(extract, out, "-force")...)
+	if code, stdout, stderr := cli(context.Background(), bakeArgs(extract, t.TempDir())...); code != 1 || !strings.Contains(stderr, `"c"`) {
+		t.Errorf("scoped credits with a building naming no source: exit %d, want 1 naming it\n%s%s", code, stdout, stderr)
 	}
 }
 
@@ -1746,31 +2063,43 @@ func TestReportFallbackLine(t *testing.T) {
 			s.add(r)
 		}
 		var b strings.Builder
-		printReport(&b, s, t.TempDir(), nil, overviewResult{}, generator, time.Second)
+		printReport(&b, s, t.TempDir(), nil, overviewResult{}, generator, fixtureCredit, time.Second)
 		wantContains(t, "report", b.String(), c.want)
 	}
 }
 
-// A dataset of bake version 4, which this code no longer writes (its meshes
-// do not say which building is which), is not mixed with version 5 tiles.
+// A dataset of bake version 4 (whose meshes do not say which building is
+// which) or 5 (v0.8.0's, whose tiles all carry one attribution), which this
+// code no longer writes, is not mixed with version 6 tiles, with or without
+// credit flags: the bake version is checked before the credits.
 func TestVersionMismatchRefused(t *testing.T) {
-	extract, out := extractDir(t), t.TempDir()
-	if err := worldtiles.WriteManifest(out, worldtiles.Manifest{Release: release, BakeVersion: 4, Layout: worldtiles.Split, Attribution: defaultAttribution, Cell: fixtureCell}); err != nil {
-		t.Fatal(err)
-	}
-	before := files(t, out, "")
-	for name, args := range map[string][]string{
-		"bake":         bakeArgs(extract, out),
-		"tileset only": {"-out", out, "-release", release, "-tileset-only"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			code, stdout, stderr := cli(context.Background(), args...)
-			if code != 1 {
-				t.Fatalf("exit %d, want 1\n%s%s", code, stdout, stderr)
+	for _, version := range []int{4, 5} {
+		t.Run(strconv.Itoa(version), func(t *testing.T) {
+			extract, out := extractDir(t), t.TempDir()
+			if err := worldtiles.WriteManifest(out, worldtiles.Manifest{Release: release, BakeVersion: version, Layout: worldtiles.Split, Attribution: "© OpenStreetMap contributors, Overture Maps Foundation", Cell: fixtureCell}); err != nil {
+				t.Fatal(err)
 			}
-			wantContains(t, "stderr", stderr, out+" holds cells baked for release "+release+" bake version 4 (", "not release "+release+" bake version 5", "new -out")
-			if !reflect.DeepEqual(files(t, out, ""), before) {
-				t.Error("the refused run changed the dataset")
+			before := files(t, out, "")
+			for name, args := range map[string][]string{
+				"bake":         bakeArgs(extract, out),
+				"tileset only": {"-out", out, "-release", release, "-tileset-only"},
+				"-credit":      bakeArgs(extract, out, "-credit", "Roof colours: USDA NAIP"),
+				"-attribution": bakeArgs(extract, out, "-attribution", "© Test"),
+			} {
+				t.Run(name, func(t *testing.T) {
+					code, stdout, stderr := cli(context.Background(), args...)
+					if code != 1 {
+						t.Fatalf("exit %d, want 1\n%s%s", code, stdout, stderr)
+					}
+					want := fmt.Sprintf("ntmaps-buildings: %s holds cells baked for release %s bake version %d (%s), not release %s bake version 6: use a new -out for a new release or bake version\n",
+						out, release, version, worldtiles.ManifestPath(out, fixtureCell), release)
+					if stderr != want {
+						t.Errorf("stderr %q, want %q", stderr, want)
+					}
+					if !reflect.DeepEqual(files(t, out, ""), before) {
+						t.Error("the refused run changed the dataset")
+					}
+				})
 			}
 		})
 	}
@@ -1779,20 +2108,20 @@ func TestVersionMismatchRefused(t *testing.T) {
 // -bake-version is at least the format this code writes, so an old command
 // line cannot write the new format under an old version's label.
 func TestBakeVersionBelowFormatRefused(t *testing.T) {
-	if worldtiles.FormatVersion != 5 {
-		t.Fatalf("FormatVersion %d, want 5", worldtiles.FormatVersion)
+	if worldtiles.FormatVersion != 6 {
+		t.Fatalf("FormatVersion %d, want 6", worldtiles.FormatVersion)
 	}
 	extract, out := extractDir(t), t.TempDir()
 	for name, args := range map[string][]string{
-		"bake":         bakeArgs(extract, out, "-bake-version", "4"),
-		"tileset only": {"-out", out, "-release", release, "-tileset-only", "-bake-version", "4"},
+		"bake":         bakeArgs(extract, out, "-bake-version", "5"),
+		"tileset only": {"-out", out, "-release", release, "-tileset-only", "-bake-version", "5"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			code, stdout, stderr := cli(context.Background(), args...)
 			if code != 2 {
 				t.Fatalf("exit %d, want 2\n%s%s", code, stdout, stderr)
 			}
-			wantContains(t, "stderr", stderr, "-bake-version 4", "want 5 or more")
+			wantContains(t, "stderr", stderr, "-bake-version 5", "want 6 or more")
 			if got := files(t, out, ""); len(got) != 0 {
 				t.Errorf("the refused run wrote %v", slices.Sorted(maps.Keys(got)))
 			}

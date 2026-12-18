@@ -650,8 +650,8 @@ func TestWriteTilesetFiles(t *testing.T) {
 	if TilesetPath(Meshes) != "meshes/tileset.json" || TilesetPath(Splats) != "splats/tileset.json" {
 		t.Errorf("TilesetPath %q, %q", TilesetPath(Meshes), TilesetPath(Splats))
 	}
-	if FormatVersion != 5 {
-		t.Errorf("FormatVersion = %d, want 5: a mesh says which building each vertex is of", FormatVersion)
+	if FormatVersion != 6 {
+		t.Errorf("FormatVersion = %d, want 6: a tile credits the sources of its buildings", FormatVersion)
 	}
 }
 
@@ -967,7 +967,12 @@ func TestManifestRoundTrip(t *testing.T) {
 	a := testManifest(TileAt(15, 41.0534, -73.5387))
 	a.Report = CellReport{Buildings: 3, Footprints: 4, DroppedInvalid: 1, GroundDefaults: 2, ByRule: [3]int{1, 1, 1}}
 	a.RoofsSHA256 = "f1bb4bd588672954e017d50327dc161b82b57e2a882d61120e3226047c86ad84"
+	// b is of a dataset baked with scoped credits: it records the credit
+	// rule, its cell's sources and no attribution.
 	b := testManifest(TileAt(14, 51.5074, -0.1278))
+	b.Attribution = ""
+	b.Credit = &ManifestCredit{Table: CreditTableVersion, Extra: []string{"Roof colours: USDA NAIP"}}
+	b.Report.Sources = OSM | Google
 	polar := Manifest{Release: a.Release, BakeVersion: FormatVersion, Layout: Split, Attribution: "© other contributors", Cell: Tile{Level: 8, X: 0, Y: 255}, Report: CellReport{SkippedPolar: true}}
 	want := []Manifest{a, b, polar}
 	slices.SortFunc(want, func(m, n Manifest) int { return compareTiles(m.Cell, n.Cell) })
@@ -1015,6 +1020,21 @@ func TestManifestRoundTrip(t *testing.T) {
 	var attribution string
 	if err := json.Unmarshal(top["attribution"], &attribution); err != nil || attribution != "© test contributors" {
 		t.Errorf("attribution %s: %v", top["attribution"], err)
+	}
+	top = nil
+	if err := json.Unmarshal(readFile(t, ManifestPath(dir, b.Cell)), &top); err != nil {
+		t.Fatal(err)
+	}
+	if got := slices.Sorted(maps.Keys(top)); !slices.Equal(got, []string{"bake_version", "cell", "credit", "layout", "release", "report", "roofs_sha256", "tiles"}) {
+		t.Errorf("scoped manifest keys %v", got)
+	}
+	if got := string(top["credit"]); got != `{
+    "table": 1,
+    "extra": [
+      "Roof colours: USDA NAIP"
+    ]
+  }` {
+		t.Errorf("scoped manifest credit %s", got)
 	}
 	if mt := a.Tiles[5]; mt.GLBBytes(Meshes) != mt.MeshBytes || mt.GLBBytes(Splats) != mt.SplatBytes || mt.MeshBytes == mt.SplatBytes {
 		t.Errorf("ManifestTile.GLBBytes: %d and %d of %+v", mt.GLBBytes(Meshes), mt.GLBBytes(Splats), mt)

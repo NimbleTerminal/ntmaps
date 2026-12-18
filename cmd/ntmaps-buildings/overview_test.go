@@ -83,7 +83,7 @@ func TestOverviewBaked(t *testing.T) {
 		if ot.Tile() != want || ot.Bytes != len(glb) || ot.Bytes == 0 || ot.Splats < 1 || ot.Splats > len(squares) {
 			t.Errorf("overview tile %+v: want %v, a %d byte glb, 1 to %d splats", ot, want, len(glb), len(squares))
 		}
-		if gen, cr := glbAsset(t, glb); gen != glbGenerator || cr != defaultAttribution {
+		if gen, cr := glbAsset(t, glb); gen != glbGenerator || cr != fixtureCredit {
 			t.Errorf("%s: generator %q, copyright %q", p, gen, cr)
 		}
 		if _, mesh := glbs[worldtiles.ContentPath(worldtiles.Meshes, want)]; mesh || !strings.HasPrefix(p, fmt.Sprintf("splats/content/%d/", want.Level)) {

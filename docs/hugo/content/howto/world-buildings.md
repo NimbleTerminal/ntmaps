@@ -50,7 +50,8 @@ The viewer takes **latitude, longitude** for `-focus`. The example places
 buildings at mean sea level. For terrain, pass the same Terrarium PMTiles
 archive to both commands with `-dem`. For sampled roof colors, run
 `scripts/naip-roofs.py` before baking as described in `scripts/naip-roofs.md`.
-Supply the full credit for all inputs with `-attribution` on the first bake.
+Each tile credits the sources of its buildings. On the first bake, add a
+`-credit` for each other input, such as `-credit 'Roof colours: USDA NAIP'`.
 
 ## 4. Resume or publish
 
@@ -62,8 +63,8 @@ extracts or elevation data.
 `-bounds` ends at its east and north edges: a box that stops exactly on a
 cell boundary, which whole and half degrees often are, bakes nothing beyond
 it. To change the
-credit, include every affected cell in `-bounds` and pass `-force` and
-`-attribution` together. If that run fails, correct the error and repeat
+credit, include every affected cell in `-bounds` and pass `-force` with
+the new `-credit` parts. If that run fails, correct the error and repeat
 the same command before publishing. Completed cells may already carry the
 new credit.
 

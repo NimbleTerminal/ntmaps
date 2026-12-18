@@ -165,7 +165,7 @@ func printCells(w io.Writer, s *runStats, generator string) {
 // largest glbs are of what this run wrote: the cells' tiles and, when it
 // built the overview, levels 0 to 7. A single dataset's level lines are
 // "L<n>" and "all"; a split dataset's name the tileset first.
-func printReport(w io.Writer, s *runStats, out string, ms []worldtiles.Manifest, ov overviewResult, generator string, wall time.Duration) {
+func printReport(w io.Writer, s *runStats, out string, ms []worldtiles.Manifest, ov overviewResult, generator, credit string, wall time.Duration) {
 	printCells(w, s, generator)
 	r := s.report
 	fmt.Fprintf(w, "this run    %d buildings in %d tiles, %d bytes%s\n", r.Buildings, s.tiles, s.bytes, perBuilding(s.bytes, r.Buildings))
@@ -205,7 +205,7 @@ func printReport(w io.Writer, s *runStats, out string, ms []worldtiles.Manifest,
 		rate = fmt.Sprintf(", %.0f buildings per second", float64(r.Buildings)/secs)
 	}
 	fmt.Fprintf(w, "time        %.1f s%s\n", wall.Seconds(), rate)
-	printDataset(w, out, s.layout, ms, ov.tiles)
+	printDataset(w, out, s.layout, ms, ov.tiles, credit)
 }
 
 // kindLabel is what a report line about tileset kind starts with: what,
@@ -250,14 +250,16 @@ func largestLine(layout worldtiles.Layout, largest map[worldtiles.Kind]largestTi
 	return strings.Join(parts, "; ")
 }
 
-// printDataset writes the dataset's totals. "dataset" counts the tiles
-// with content in each tileset, from every manifest and the overview
-// tiles. "upload" is everything a viewer needs and so everything that is
-// uploaded: every tileset.json, content tree and subtree tree, the
-// tileset.json and subtree files as they are in out. For a single dataset
-// that is tileset.json, content/ and subtrees/; for a split one,
-// tileset.json, meshes/ and splats/.
-func printDataset(w io.Writer, out string, layout worldtiles.Layout, ms []worldtiles.Manifest, overview []worldtiles.OverviewTile) {
+// printDataset writes the dataset's credit, as its tileset.json files give
+// it, and its totals. "dataset" counts the tiles with content in each
+// tileset, from every manifest and the overview tiles. "upload" is
+// everything a viewer needs and so everything that is uploaded: every
+// tileset.json, content tree and subtree tree, the tileset.json and subtree
+// files as they are in out. For a single dataset that is tileset.json,
+// content/ and subtrees/; for a split one, tileset.json, meshes/ and
+// splats/.
+func printDataset(w io.Writer, out string, layout worldtiles.Layout, ms []worldtiles.Manifest, overview []worldtiles.OverviewTile, credit string) {
+	fmt.Fprintf(w, "credit      %s\n", credit)
 	buildings := 0
 	glbs := map[worldtiles.Kind]levelStats{}
 	add := func(kind worldtiles.Kind, bytes int) {

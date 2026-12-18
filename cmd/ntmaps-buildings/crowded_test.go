@@ -234,18 +234,18 @@ func TestGeneratorNamesRelease(t *testing.T) {
 		t.Errorf("the glbs of release %s differ from those of %s: %d and %d files", next, release, len(got), len(want))
 	}
 	for name, data := range content(t, a) {
-		if gen, _ := glbAsset(t, data); gen != "ntmaps-buildings b5" || bytes.Contains(data, []byte(release)) {
+		if gen, _ := glbAsset(t, data); gen != "ntmaps-buildings b6" || bytes.Contains(data, []byte(release)) {
 			t.Errorf("%s: generator %q, or the glb names the release", name, gen)
 		}
 	}
 	for out, rel := range map[string]string{a: release, b: next} {
 		for _, name := range []string{"tileset.json", "meshes/tileset.json", "splats/tileset.json"} {
 			var ts struct{ Asset struct{ Generator string } }
-			if err := json.Unmarshal(files(t, out, "")[name], &ts); err != nil || ts.Asset.Generator != "ntmaps-buildings "+rel+" b5" {
+			if err := json.Unmarshal(files(t, out, "")[name], &ts); err != nil || ts.Asset.Generator != "ntmaps-buildings "+rel+" b6" {
 				t.Errorf("release %s: %s generator %q (%v)", rel, name, ts.Asset.Generator, err)
 			}
 		}
-		if ms := manifests(t, out); len(ms) != 1 || ms[0].Release != rel || ms[0].BakeVersion != 5 {
+		if ms := manifests(t, out); len(ms) != 1 || ms[0].Release != rel || ms[0].BakeVersion != 6 {
 			t.Errorf("release %s: manifests %+v", rel, ms)
 		}
 	}

@@ -25,8 +25,10 @@ import (
 // a dataset one of two layouts (Layout): one tileset whose tiles hold
 // meshes and splats together, or a mesh tileset and a splat tileset under a
 // root that names both. Version 5 made a mesh say which building each of its
-// vertices is of, with a table of the buildings (FeatureClass).
-const FormatVersion = 5
+// vertices is of, with a table of the buildings (FeatureClass). Version 6
+// credits each tile with the sources of its buildings (CreditRule) and
+// records the credit rule and each cell's sources in its manifest.
+const FormatVersion = 6
 
 // Layout is how a dataset's tiles are laid out in tilesets. Both layouts
 // have the same tiles, levels, leaves, regions and geometric errors, and
@@ -184,18 +186,22 @@ func (t ManifestTile) GLBBytes(kind Kind) int {
 // which says where the tiles' glbs are and which of a tile's sizes are set;
 // the zero value is Single, as everywhere a caller gives a layout. A
 // manifest file that names none was written before there was a choice and
-// is read as one of a Split dataset (ReadManifests fills it in). Attribution is the credit
-// written into the cell's glbs. RoofsSHA256 is the hex SHA-256 over
-// the roof colour sidecars the cell was baked with, in sorted name order,
-// each as its base name, a zero byte and its bytes as stored; it is empty
-// when there were none. In JSON, Cell is {"level": 8, "x": …, "y": …};
-// Report keeps CellReport's Go field names.
+// is read as one of a Split dataset (ReadManifests fills it in). A cell
+// baked with scoped credits records its credit rule in Credit, and the
+// sources of its buildings in Report.Sources; one baked with one fixed
+// credit for every glb records it in Attribution. RoofsSHA256 is the hex
+// SHA-256 over the roof colour sidecars the cell was baked with, in sorted
+// name order, each as its base name, a zero byte and its bytes as stored;
+// it is empty when there were none. In JSON, Cell is {"level": 8, "x": …,
+// "y": …}; Report keeps CellReport's Go field names.
 type Manifest struct {
 	Release     string `json:"release"`
 	BakeVersion int    `json:"bake_version"`
 	Layout      Layout `json:"layout"`
-	Attribution string `json:"attribution"`
-	RoofsSHA256 string `json:"roofs_sha256"`
+	Attribution string `json:"attribution,omitempty"`
+	// Credit is set for a cell baked with scoped credits.
+	Credit      *ManifestCredit `json:"credit,omitempty"`
+	RoofsSHA256 string          `json:"roofs_sha256"`
 	// ExtractAbsent names the extract files the cell reads that did not
 	// exist when it was baked and were taken to hold nothing, sorted. A
 	// generator bakes the cell again once one of them exists.
@@ -203,6 +209,14 @@ type Manifest struct {
 	Cell          Tile           `json:"cell"`
 	Tiles         []ManifestTile `json:"tiles"`
 	Report        CellReport     `json:"report"`
+}
+
+// ManifestCredit is the credit rule a cell was baked with, in scoped mode:
+// Table is the CreditTableVersion of the credit table, and Extra the
+// CreditRule's extra credit parts, in order.
+type ManifestCredit struct {
+	Table int      `json:"table"`
+	Extra []string `json:"extra"`
 }
 
 // check reports a manifest whose layout is not one, whose cell is not a
