@@ -177,8 +177,20 @@ func compareSquares(a, b Square) int {
 
 // OverviewOptions configures BuildOverview.
 type OverviewOptions struct {
+	// Copyright is the credit of every tile, in override mode. In scoped
+	// mode (Credit and CellSources set) it must be empty.
 	Copyright string
-	Generator string
+	// Credit and CellSources turn scoped mode on, and are set together. Each
+	// tile's copyright is then Credit.Credit of the union of CellSources over
+	// the cells whose squares went into it: directly at level 7, or through
+	// the merged squares of the level below at the levels above, including
+	// levels 0 to 3, which are merged from the level-4 tile's squares. A cell
+	// whose load gives no squares is not counted. CellSources is called from
+	// several goroutines at once, and must be safe for that and return the
+	// same set for a cell each time.
+	Credit      *CreditRule
+	CellSources func(cell Tile) Sources
+	Generator   string
 	// Layout is the dataset's: Single, or the zero value, for tiles of its
 	// one tileset (TileResult.GLB), Split for tiles of its splat tileset
 	// (TileResult.SplatGLB).
@@ -214,6 +226,11 @@ type OverviewOptions struct {
 // depend on the squares alone: not on the order of cells, of a cell's
 // squares, or on o.Workers.
 //
+// Every glb is encoded with o.Copyright (override mode) or, in scoped mode
+// (o.Credit and o.CellSources), with the credit of the sources of the cells
+// whose squares went into its tile, however far from the tile's edge they
+// lie: a tile never credits less than the cells that are in it.
+//
 // A glb over MaxTileBytes, an o.Layout that is not a layout, an error from
 // load or emit, or ctx ending (checked between tiles) stops the build with
 // an error; tiles emitted before it stay emitted.
@@ -224,6 +241,12 @@ func BuildOverview(ctx context.Context, cells []Tile, load func(cell Tile) ([]Sq
 	limit := o.MaxTileBytes
 	if limit == 0 {
 		limit = defaultMaxTileBytes
+	}
+	if (o.Credit == nil) != (o.CellSources == nil) {
+		return errors.New("worldtiles: overview: Credit and CellSources are set together or not at all")
+	}
+	if o.Credit != nil && o.Copyright != "" {
+		return fmt.Errorf("worldtiles: overview: both a credit rule and a fixed copyright %q are set", o.Copyright)
 	}
 	o.Layout = o.Layout.orSingle()
 	if o.Layout != Single && o.Layout != Split {
@@ -242,17 +265,29 @@ func BuildOverview(ctx context.Context, cells []Tile, load func(cell Tile) ([]Sq
 		}
 	}
 
-	encode := func(t Tile, splats []bake.Splat) (TileResult, error) {
+	// cellSources is the set a cell's squares carry: none in override mode.
+	cellSources := func(cell Tile) Sources {
+		if o.CellSources == nil {
+			return 0
+		}
+		return o.CellSources(cell)
+	}
+	// encode encodes tile t, whose squares came from cells with src.
+	encode := func(t Tile, splats []bake.Splat, src Sources) (TileResult, error) {
+		copyright := o.Copyright
+		if o.Credit != nil {
+			copyright = o.Credit.Credit(src)
+		}
 		origin := centerFrame(t).Origin
 		res := TileResult{Tile: t, Splats: len(splats)}
 		if o.Layout == Split {
-			glb, err := bake.EncodeSplatTile(splats, origin, o.Generator, o.Copyright)
+			glb, err := bake.EncodeSplatTile(splats, origin, o.Generator, copyright)
 			if res.SplatGLB, err = checkTile(Splats, t, glb, err, limit); err != nil {
 				return TileResult{}, fmt.Errorf("worldtiles: overview: %w", err)
 			}
 			return res, nil
 		}
-		glb, err := bake.EncodeTile(city.Mesh{}, splats, origin, o.Generator, o.Copyright)
+		glb, err := bake.EncodeTile(city.Mesh{}, splats, origin, o.Generator, copyright)
 		if res.GLB, err = checkTile(Tiles, t, glb, err, limit); err != nil {
 			return TileResult{}, fmt.Errorf("worldtiles: overview: %w", err)
 		}
@@ -261,11 +296,16 @@ func BuildOverview(ctx context.Context, cells []Tile, load func(cell Tile) ([]Sq
 
 	// coarse holds the Gaussians of levels 0 to 3, by tile, gathered from
 	// one level-4 tile after another.
+	// coarseSrc is the sources of each of them.
 	coarse := map[Tile][]bake.Splat{}
+	coarseSrc := map[Tile]Sources{}
 	for _, top := range slices.SortedFunc(maps.Keys(byTop), compareTiles) {
 		// below holds the merged squares of the level under the one being
 		// built; the cells' own are read as level 7 needs them.
 		var below map[Tile][]Square
+		// belowSrc is the sources behind each of below's tiles: the union
+		// of the cells whose squares are in it.
+		var belowSrc map[Tile]Sources
 		for level := BakeLevel - 1; level >= overviewFrameLevel; level-- {
 			parents := map[Tile]bool{}
 			for _, cell := range byTop[top] {
@@ -274,9 +314,11 @@ func BuildOverview(ctx context.Context, cells []Tile, load func(cell Tile) ([]Sq
 			tiles := slices.SortedFunc(maps.Keys(parents), compareTiles)
 			results := make([]TileResult, len(tiles))
 			merged := make([][]Square, len(tiles))
+			srcs := make([]Sources, len(tiles))
 			err := forEach(ctx, len(tiles), o.Workers, func(i int) error {
 				t := tiles[i]
 				var in []Square
+				var src Sources
 				for _, child := range children(t) {
 					if level+1 > BakeLevel-1 {
 						if !seen[child] {
@@ -288,8 +330,12 @@ func BuildOverview(ctx context.Context, cells []Tile, load func(cell Tile) ([]Sq
 						}
 						// load's slice is the caller's.
 						in = append(in, sq...)
+						if len(sq) > 0 {
+							src |= cellSources(child)
+						}
 					} else {
 						in = append(in, below[child]...)
+						src |= belowSrc[child]
 					}
 				}
 				splats, out := mergeOverview(t, in)
@@ -297,29 +343,32 @@ func BuildOverview(ctx context.Context, cells []Tile, load func(cell Tile) ([]Sq
 					return nil
 				}
 				var err error
-				results[i], err = encode(t, splats)
-				merged[i] = out
+				results[i], err = encode(t, splats, src)
+				merged[i], srcs[i] = out, src
 				return err
 			})
 			if err != nil {
 				return err
 			}
-			below = map[Tile][]Square{}
+			below, belowSrc = map[Tile][]Square{}, map[Tile]Sources{}
 			for i, t := range tiles {
 				if results[i].Splats == 0 {
 					continue
 				}
-				below[t] = merged[i]
+				below[t], belowSrc[t] = merged[i], srcs[i]
 				if err := emit(results[i]); err != nil {
 					return fmt.Errorf("worldtiles: overview: tile %s: %w", tileName(t), err)
 				}
 			}
 		}
-		squares := below[top]
+		// Every coarse tile above top is merged from top's squares, so it
+		// is credited with all of top's sources.
+		squares, src := below[top], belowSrc[top]
 		for level := overviewFrameLevel - 1; level >= MinOverviewLevel; level-- {
 			splats, merged := mergeCoarse(top, level, squares)
 			if t := top.Ancestor(level); len(splats) > 0 {
 				coarse[t] = append(coarse[t], splats...)
+				coarseSrc[t] |= src
 			}
 			squares = merged
 		}
@@ -335,7 +384,7 @@ func BuildOverview(ctx context.Context, cells []Tile, load func(cell Tile) ([]Sq
 		slices.SortFunc(tiles, compareTiles)
 		results := make([]TileResult, len(tiles))
 		if err := forEach(ctx, len(tiles), o.Workers, func(i int) (err error) {
-			results[i], err = encode(tiles[i], coarse[tiles[i]])
+			results[i], err = encode(tiles[i], coarse[tiles[i]], coarseSrc[tiles[i]])
 			return err
 		}); err != nil {
 			return err

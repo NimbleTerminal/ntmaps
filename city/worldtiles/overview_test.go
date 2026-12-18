@@ -645,3 +645,155 @@ func TestOverviewFile(t *testing.T) {
 		t.Errorf("a broken file: %v", err)
 	}
 }
+
+// scopedRun is BuildOverview in scoped mode over squares held in memory
+// with the sources of each cell, giving each tile's copyright.
+func scopedRun(t *testing.T, squares map[Tile][]Square, sources map[Tile]Sources, workers int) map[Tile]string {
+	t.Helper()
+	var cells []Tile
+	for c := range squares {
+		cells = append(cells, c)
+	}
+	rule := CreditRule{Extra: []string{"Extra"}}
+	got := map[Tile]string{}
+	var mu sync.Mutex
+	err := BuildOverview(context.Background(), cells,
+		func(c Tile) ([]Square, error) { return squares[c], nil },
+		func(r TileResult) error {
+			got[r.Tile] = readTile(t, r).copyright
+			return nil
+		},
+		OverviewOptions{
+			Layout: Split, Generator: "test", Workers: workers, Credit: &rule,
+			CellSources: func(c Tile) Sources {
+				mu.Lock()
+				defer mu.Unlock()
+				return sources[c]
+			},
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// checkScoped checks every tile credits exactly the union of the sources of
+// the cells under it, and that there are tiles for the levels named.
+func checkScoped(t *testing.T, got map[Tile]string, squares map[Tile][]Square, sources map[Tile]Sources) {
+	t.Helper()
+	rule := CreditRule{Extra: []string{"Extra"}}
+	want := map[Tile]Sources{}
+	for cell, sq := range squares {
+		if len(sq) == 0 {
+			continue
+		}
+		for level := MinOverviewLevel; level < BakeLevel; level++ {
+			want[cell.Ancestor(level)] |= sources[cell]
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("%d tiles, want %d", len(got), len(want))
+	}
+	for tile, src := range want {
+		if c, ok := got[tile]; !ok || c != rule.Credit(src) {
+			t.Errorf("tile %s: credit %q (present %v), want %q", tileName(tile), c, ok, rule.Credit(src))
+		}
+	}
+}
+
+// Two cells far apart credit their own source in the tiles over them alone,
+// and the tiles over both credit both.
+func TestOverviewScopedCredits(t *testing.T) {
+	a := TileAt(BakeLevel, 40.7, -74)    // New York: OpenStreetMap
+	b := TileAt(BakeLevel, -33.9, 151.2) // Sydney: Google
+	sq := func(c Tile) []Square { return []Square{squareAt(c, 0, 0)} }
+	squares := map[Tile][]Square{a: sq(a), b: sq(b)}
+	sources := map[Tile]Sources{a: OSM, b: Google}
+	rule := CreditRule{Extra: []string{"Extra"}}
+
+	got := scopedRun(t, squares, sources, 1)
+	for level := BakeLevel - 1; level >= overviewFrameLevel; level-- {
+		if c := got[a.Ancestor(level)]; c != rule.Credit(OSM) {
+			t.Errorf("level %d over a: %q, want %q", level, c, rule.Credit(OSM))
+		}
+		if c := got[b.Ancestor(level)]; c != rule.Credit(Google) {
+			t.Errorf("level %d over b: %q, want %q", level, c, rule.Credit(Google))
+		}
+	}
+	if c := got[Tile{}]; c != rule.Credit(OSM|Google) {
+		t.Errorf("level 0: %q, want %q", c, rule.Credit(OSM|Google))
+	}
+	checkScoped(t, got, squares, sources)
+	for _, workers := range []int{2, 8} {
+		if again := scopedRun(t, squares, sources, workers); !reflect.DeepEqual(again, got) {
+			t.Errorf("%d workers: credits differ from one worker's", workers)
+		}
+	}
+}
+
+// A cell's squares are in the tiles over the cell wherever their centres
+// lie, so a square on the edge of its tile, or a good way into the
+// neighbour's, is credited in the tile it is in: the cell's, and not less.
+func TestOverviewNeighbourCredit(t *testing.T) {
+	t7 := overviewTile7
+	a := Tile{Level: 8, X: 2 * t7.X, Y: 2 * t7.Y}
+	c := Tile{Level: 8, X: 2*t7.X + 2, Y: 2 * t7.Y}
+	east := Tile{Level: 7, X: t7.X + 1, Y: t7.Y}
+	edge := squareAt(t7, 0, 0)
+	edge.Lon, edge.Lat = t7.East(), (t7.South()+t7.North())/2
+	squares := map[Tile][]Square{
+		// a's squares both lie in east, which is not a's tile.
+		a: {edge, squareAt(east, 0, 0)},
+		c: {squareAt(east, -30000, -20000)},
+	}
+	sources := map[Tile]Sources{a: OSM, c: Google}
+	rule := CreditRule{Extra: []string{"Extra"}}
+
+	got := scopedRun(t, squares, sources, 1)
+	if got[t7] != rule.Credit(OSM) {
+		t.Errorf("a's tile: %q, want %q", got[t7], rule.Credit(OSM))
+	}
+	if got[east] != rule.Credit(Google) {
+		t.Errorf("east tile: %q, want %q", got[east], rule.Credit(Google))
+	}
+	// The first tile over both cells credits both.
+	level := 6
+	for t7.Ancestor(level) != east.Ancestor(level) {
+		level--
+	}
+	if tile := t7.Ancestor(level); got[tile] != rule.Credit(OSM|Google) {
+		t.Errorf("shared level-%d tile %s: %q, want %q", level, tileName(tile), got[tile], rule.Credit(OSM|Google))
+	}
+	checkScoped(t, got, squares, sources)
+
+	// A cell with no squares credits nothing.
+	squares[c] = nil
+	got = scopedRun(t, squares, sources, 4)
+	if got[east] != "" {
+		t.Errorf("a cell with no squares: east tile %q, want no tile", got[east])
+	}
+	if top := t7.Ancestor(MinOverviewLevel); got[top] != rule.Credit(OSM) {
+		t.Errorf("a cell with no squares: level 0 %q, want %q", got[top], rule.Credit(OSM))
+	}
+	checkScoped(t, got, squares, sources)
+}
+
+func TestOverviewScopedOptions(t *testing.T) {
+	cell := Tile{Level: 8, X: 2 * overviewTile7.X, Y: 2 * overviewTile7.Y}
+	load := func(Tile) ([]Square, error) { return []Square{squareAt(overviewTile7, 0, 0)}, nil }
+	emit := func(TileResult) error { return nil }
+	rule := &CreditRule{}
+	src := func(Tile) Sources { return OSM }
+	for name, o := range map[string]OverviewOptions{
+		"credit without sources": {Credit: rule},
+		"sources without credit": {CellSources: src},
+		"credit and copyright":   {Credit: rule, CellSources: src, Copyright: "c"},
+	} {
+		if err := BuildOverview(context.Background(), []Tile{cell}, load, emit, o); err == nil || !strings.HasPrefix(err.Error(), "worldtiles: overview: ") {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	if err := BuildOverview(context.Background(), []Tile{cell}, load, emit, OverviewOptions{Credit: rule, CellSources: src}); err != nil {
+		t.Errorf("scoped: %v", err)
+	}
+}
