@@ -45,9 +45,13 @@ street level out to the whole country.
   placeholders are in the fragment (after `#`), which is never sent: every
   tile was the same request. Such a link is passed over for one that works.
 
-### Releases
+### Releases and dependencies
 
 - Pushing a version tag now publishes a GitHub Release from this file.
+- The examples use `nt3d` v0.16.1, `ntcharts3d` v0.6.1, `booba` v0.15.0
+  (with `ntwebterm` v0.6.3) and Bubble Tea v2.4.1. Browser demos start more
+  reliably and track the mouse with less work. The library's own
+  requirements are unchanged.
 
 ## v0.7.0 (2026-12-15)
 
