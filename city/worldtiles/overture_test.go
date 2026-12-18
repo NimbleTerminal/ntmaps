@@ -515,3 +515,35 @@ func TestPolygonAreaM2(t *testing.T) {
 		t.Fatalf("with hole %v, want %v", withHole, got-holeArea)
 	}
 }
+
+// A building carries every dataset of its own row and of every part that
+// stands for it: distinct and sorted. A part of a building that does not stand
+// for it, and a part with no building, add nothing.
+func TestAssembleSources(t *testing.T) {
+	const u = 0.0001
+	outline := func(lat float64) [][][]city.Coordinate { return [][][]city.Coordinate{{square(lat, 10, u)}} }
+	features := []Feature{
+		{ID: "parts", Type: "building", HasParts: true, Sources: []string{"OpenStreetMap"}, Polygons: outline(10)},
+		{ID: "parts-1", Type: "building_part", BuildingID: "parts", Sources: []string{"Microsoft ML Buildings"}, Polygons: outline(10)},
+		{ID: "parts-2", Type: "building_part", BuildingID: "parts", Sources: []string{"OpenStreetMap", "USGS Lidar"}, Polygons: outline(10)},
+		{ID: "plain", Type: "building", Sources: []string{"Google Open Buildings", "Google Open Buildings"}, Polygons: outline(11)},
+		{ID: "none", Type: "building", Polygons: outline(12)},
+		// Not HasParts: its part is ignored, so its sources are too.
+		{ID: "ignored", Type: "building", Sources: []string{"OpenStreetMap"}, Polygons: outline(13)},
+		{ID: "ignored-1", Type: "building_part", BuildingID: "ignored", Sources: []string{"Esri Community Maps"}, Polygons: outline(13)},
+	}
+	buildings, _ := Assemble(features)
+	got := map[string][]string{}
+	for _, b := range buildings {
+		got[b.ID] = b.Sources
+	}
+	want := map[string][]string{
+		"parts":   {"Microsoft ML Buildings", "OpenStreetMap", "USGS Lidar"},
+		"plain":   {"Google Open Buildings"},
+		"none":    nil,
+		"ignored": {"OpenStreetMap"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("sources %#v, want %#v", got, want)
+	}
+}

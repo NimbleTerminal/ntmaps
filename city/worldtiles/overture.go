@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -270,6 +272,10 @@ type Building struct {
 	// also when its parts stand for it. HeightSource is the dataset the
 	// tallest footprint's height is from, when Rule is HeightRecorded.
 	Name, Class, OutlineSource, HeightSource string
+
+	// Sources are the distinct dataset names of the building's own row and of
+	// every part that stands for it, sorted; nil when there are none.
+	Sources []string
 }
 
 // Assemble groups features into buildings. A building with HasParts and at
@@ -325,8 +331,15 @@ func Assemble(features []Feature) (buildings []Building, orphanParts int) {
 		}
 		parentHeight, parentRule := ResolveHeight(parent)
 		b := Building{ID: id, Name: parent.Name, Class: parent.Class, OutlineSource: parent.OutlineSource}
+		sources := map[string]struct{}{}
+		for _, s := range parent.Sources {
+			sources[s] = struct{}{}
+		}
 		maxHeight := math.Inf(-1)
 		for _, f := range source {
+			for _, s := range f.Sources {
+				sources[s] = struct{}{}
+			}
 			h, rule := ResolveHeight(f)
 			from := f
 			// A part with no height of its own is as tall as its building.
@@ -340,6 +353,9 @@ func Assemble(features []Feature) (buildings []Building, orphanParts int) {
 				}
 			}
 			b.Footprints = append(b.Footprints, footprintsOf(f, h)...)
+		}
+		if len(sources) > 0 {
+			b.Sources = slices.Sorted(maps.Keys(sources))
 		}
 		b.Lat, b.Lon = boxCentre(parent.Polygons)
 		b.Level = LevelFor(maxHeight, polygonsAreaM2(parent.Polygons))
