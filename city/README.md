@@ -460,10 +460,12 @@ cells' manifests record them. The report's `credit` line gives the
 dataset's credit.
 
 A building whose row names no source, or a source the table does not have,
-stops its cell's bake with an error naming the building. Compare the table
+stops its cell's bake with an error naming the building; fix the extract,
+or bake with `-attribution` to write one fixed credit. Compare the table
 with [Overture's attribution](https://docs.overturemaps.org/attribution/)
 for each new release; a new source is a new row, and a changed table a new
-`CreditTableVersion`. A `-credit` part is one line with no `;`.
+`CreditTableVersion`. A `-credit` part is one line with no `;` and no leading or trailing white
+space.
 
 `-attribution` instead writes one fixed credit into every glb and
 `tileset.json`, checked against nothing. It is the whole credit, so it is
@@ -483,6 +485,11 @@ ntmaps-buildings -extract "$extract" -release "$release" -out "$out" \
   -credit 'Roof colours: USDA NAIP' \
   -credit 'Elevation: © Mapterhorn (mapterhorn.com/attribution)'
 ```
+
+A dataset's credit contains `; `, so when serving it with ntcloud, let
+`ntcloud geo 3dtiles pack` take the credit from `tileset.json`, and do not
+pass it in ntcloud's `-tiles3d id=src;attribution=…` spec, which splits on
+`;`.
 
 The files a viewer needs are `tileset.json`, `content/` and `subtrees/`,
 which the report's `upload` line counts. For a deployment using rclone, set

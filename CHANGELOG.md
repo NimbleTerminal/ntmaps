@@ -22,6 +22,19 @@
 - `-attribution` has no default. It now overrides the scoped credits with
   one fixed credit for every tile, and is refused beside `-credit`.
 - The report has a `credit` line with the dataset's credit.
+- The credit text for Microsoft's and Qian Shi et al.'s buildings follows
+  [Overture's attribution page](https://docs.overturemaps.org/attribution/).
+- A dataset credit contains `; `. With ntcloud, let `ntcloud geo 3dtiles pack`
+  take it from `tileset.json` rather than the `-tiles3d` spec, which splits
+  on `;`.
+
+### Libraries
+
+- `city/worldtiles` adds `Sources`, `ParseSources`, `CreditRule`,
+  `CheckCreditPart` and `CreditTableVersion`, `Building.Sources`,
+  `BakeOptions.Credit`, `CellReport.Sources`, `OverviewOptions.Credit` and
+  `CellSources`, and `Manifest.Credit` with `ManifestCredit`.
+  `Manifest.Attribution` is now omitted from the JSON when empty.
 
 ## v0.8.0 (2026-12-16)
 

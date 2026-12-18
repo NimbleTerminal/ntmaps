@@ -84,3 +84,8 @@ different layout, Overture release, or bake version.
 
 Keep `state/` locally for later bakes. Both layouts open at the top-level
 `tileset.json`.
+
+A dataset's credit contains `; `. To serve it with ntcloud, let
+`ntcloud geo 3dtiles pack` take the credit from `tileset.json`, and do not
+pass it in ntcloud's `-tiles3d id=src;attribution=…` spec, which splits on
+`;`.

@@ -857,7 +857,7 @@ func TestRunScopedCredit(t *testing.T) {
 
 	rule := worldtiles.CreditRule{Extra: []string{roofsCredit}}
 	fixture, google, all := rule.Credit(fixtureSources), rule.Credit(worldtiles.Google), rule.Credit(fixtureSources|worldtiles.Google)
-	if want := "© OpenStreetMap contributors; Overture Maps Foundation; Microsoft; Esri Community Maps contributors (CC BY 4.0); Buildings: ODbL; " + roofsCredit; fixture != want {
+	if want := "© OpenStreetMap contributors; Overture Maps Foundation; Global ML Building Footprints, licensed by Microsoft under ODbL; Esri Community Maps contributors (CC BY 4.0); Buildings: ODbL; " + roofsCredit; fixture != want {
 		t.Fatalf("the fixture's credit %q, want %q", fixture, want)
 	}
 	if want := "Overture Maps Foundation; Google Open Buildings (CC BY 4.0); Buildings: ODbL; " + roofsCredit; google != want {
@@ -1005,6 +1005,46 @@ func TestRunCreditMismatch(t *testing.T) {
 	}
 }
 
+// A dataset whose first manifest records neither scoped credits nor an
+// attribution (a hand edit, or damage) is not inherited as an empty fixed
+// credit: a run that names no credit is refused, and writes nothing.
+func TestRunCreditEmptyNotInherited(t *testing.T) {
+	extract, out := extractDir(t), t.TempDir()
+	mustBake(t, bakeArgs(extract, out, "-attribution", "© Test")...)
+	path := worldtiles.ManifestPath(out, fixtureCell)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(raw, []byte(`"attribution": "© Test"`)) {
+		t.Fatalf("manifest does not record the attribution:\n%s", raw)
+	}
+	writeFile(t, path, bytes.Replace(raw, []byte(`"attribution": "© Test",`), nil, 1))
+	if m := manifests(t, out)[0]; m.Credit != nil || m.Attribution != "" {
+		t.Fatalf("edited manifest %+v", m)
+	}
+	before := files(t, out, "")
+	for name, args := range map[string][]string{
+		"resume":       bakeArgs(extract, out),
+		"tileset only": {"-out", out, "-release", release, "-tileset-only"},
+		"force":        bakeArgs(extract, out, "-force"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			code, stdout, stderr := cli(context.Background(), args...)
+			if code != 1 {
+				t.Fatalf("exit %d, want 1\n%s%s", code, stdout, stderr)
+			}
+			wantContains(t, "stderr", stderr, out+" records no credit (manifest "+path+"): give -credit parts or -attribution, and rebake with -force")
+			if !reflect.DeepEqual(files(t, out, ""), before) {
+				t.Error("the refused run changed the dataset")
+			}
+		})
+	}
+	// The way out the error names: give the credit and rebake with -force.
+	mustBake(t, bakeArgs(extract, out, "-credit", roofsCredit, "-force")...)
+	wantCopyrights(t, out, worldtiles.CreditRule{Extra: []string{roofsCredit}}.Credit(fixtureSources))
+}
+
 // A -credit part that is not one credit part, or a -credit beside an
 // -attribution, which is the whole credit, is a usage error, before
 // anything is written.
@@ -1018,6 +1058,8 @@ func TestRunCreditFlags(t *testing.T) {
 		"blank":              {[]string{"-credit", "  "}, "-credit"},
 		"empty":              {[]string{"-credit", ""}, "-credit"},
 		"two lines":          {[]string{"-credit", "a\nb"}, "-credit"},
+		"leading space":      {[]string{"-credit", " a"}, "-credit"},
+		"trailing space":     {[]string{"-credit", "a "}, "-credit"},
 		"one bad of two":     {[]string{"-credit", roofsCredit, "-credit", "a;b"}, `"a;b"`},
 		"with -attribution":  {[]string{"-credit", "X", "-attribution", "Y"}, "-attribution"},
 		"tileset only":       {[]string{"-credit", "a; b", "-tileset-only"}, `"a; b"`},

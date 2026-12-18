@@ -36,7 +36,7 @@ func TestCreditTable(t *testing.T) {
 
 func TestCreditText(t *testing.T) {
 	got := CreditRule{Extra: []string{"Roof colours: USDA NAIP"}}.Credit(OSM | Microsoft)
-	want := "© OpenStreetMap contributors; Overture Maps Foundation; Microsoft; Buildings: ODbL; Roof colours: USDA NAIP"
+	want := "© OpenStreetMap contributors; Overture Maps Foundation; Global ML Building Footprints, licensed by Microsoft under ODbL; Buildings: ODbL; Roof colours: USDA NAIP"
 	if got != want {
 		t.Errorf("OSM|Microsoft = %q, want %q", got, want)
 	}
@@ -47,12 +47,52 @@ func TestCreditText(t *testing.T) {
 	}
 	lower48 := OSM | Microsoft | Google | Esri | USGS | Vancouver
 	got = CreditRule{Extra: []string{"Roof colours: USDA NAIP", "Elevation: © Mapterhorn (mapterhorn.com/attribution)"}}.Credit(lower48)
-	want = "© OpenStreetMap contributors; Overture Maps Foundation; Microsoft; Google Open Buildings (CC BY 4.0); Esri Community Maps contributors (CC BY 4.0); USGS 3D Elevation Program; Contains information licensed under the Open Government Licence – Vancouver from the City of Vancouver, BC, Canada; Buildings: ODbL; Roof colours: USDA NAIP; Elevation: © Mapterhorn (mapterhorn.com/attribution)"
+	want = "© OpenStreetMap contributors; Overture Maps Foundation; Global ML Building Footprints, licensed by Microsoft under ODbL; Google Open Buildings (CC BY 4.0); Esri Community Maps contributors (CC BY 4.0); USGS 3D Elevation Program; Contains information licensed under the Open Government Licence – Vancouver from the City of Vancouver, BC, Canada; Buildings: ODbL; Roof colours: USDA NAIP; Elevation: © Mapterhorn (mapterhorn.com/attribution)"
 	if got != want {
 		t.Errorf("lower 48 = %q, want %q", got, want)
 	}
 	if got := (CreditRule{}).Credit(0); got != "Overture Maps Foundation; Buildings: ODbL" {
 		t.Errorf("empty set = %q", got)
+	}
+}
+
+// TestCreditAllSources pins every row of the table: the dataset names and
+// the credit with all eight sources, both written out literally.
+func TestCreditAllSources(t *testing.T) {
+	wantDatasets := []string{
+		"OpenStreetMap",
+		"Microsoft ML Buildings",
+		"Google Open Buildings",
+		"Esri Community Maps",
+		"USGS Lidar",
+		"doi:10.5281/zenodo.8174931",
+		"Instituto Geográfico Nacional (España)",
+		"City of Vancouver",
+	}
+	if len(creditTable) != len(wantDatasets) {
+		t.Fatalf("credit table has %d rows, want %d", len(creditTable), len(wantDatasets))
+	}
+	for i, want := range wantDatasets {
+		if creditTable[i].dataset != want {
+			t.Errorf("row %d dataset %q, want %q", i, creditTable[i].dataset, want)
+		}
+	}
+	all := OSM | Microsoft | Google | Esri | USGS | Shi | IGN | Vancouver
+	if all != 1<<8-1 {
+		t.Fatalf("the eight bits are %#b", all)
+	}
+	got := CreditRule{}.Credit(all)
+	want := "© OpenStreetMap contributors; Overture Maps Foundation; " +
+		"Global ML Building Footprints, licensed by Microsoft under ODbL; " +
+		"Google Open Buildings (CC BY 4.0); " +
+		"Esri Community Maps contributors (CC BY 4.0); " +
+		"USGS 3D Elevation Program; " +
+		"Qian Shi et al., A First High-quality Vector Data of Buildings in East Asian Countries Based on a Comprehensive Large-scale Mapping Framework (doi:10.5281/zenodo.8174931, CC BY 4.0); " +
+		"Work derived from BTN 2024 ign.es (CC BY 4.0); " +
+		"Contains information licensed under the Open Government Licence – Vancouver from the City of Vancouver, BC, Canada; " +
+		"Buildings: ODbL"
+	if got != want {
+		t.Errorf("all eight sources:\n got %q\nwant %q", got, want)
 	}
 }
 
@@ -77,7 +117,7 @@ func TestSourcesJSON(t *testing.T) {
 }
 
 func TestCheckCreditPart(t *testing.T) {
-	for _, bad := range []string{"a; b", "  ", "", "a\nb", "a\x1bb", "a\xffb"} {
+	for _, bad := range []string{"a; b", "  ", "", "a\nb", "a\x1bb", "a\xffb", " a", "a ", "\ta", "a\u00a0", "\u2003a"} {
 		if err := CheckCreditPart(bad); err == nil {
 			t.Errorf("CheckCreditPart(%q) = nil, want error", bad)
 		}

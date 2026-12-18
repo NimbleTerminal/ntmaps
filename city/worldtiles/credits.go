@@ -20,11 +20,11 @@ const CreditTableVersion = 1
 // its bit in Sources, so rows are only ever appended.
 var creditTable = [...]struct{ dataset, credit string }{
 	{"OpenStreetMap", "© OpenStreetMap contributors"},
-	{"Microsoft ML Buildings", "Microsoft"},
+	{"Microsoft ML Buildings", "Global ML Building Footprints, licensed by Microsoft under ODbL"},
 	{"Google Open Buildings", "Google Open Buildings (CC BY 4.0)"},
 	{"Esri Community Maps", "Esri Community Maps contributors (CC BY 4.0)"},
 	{"USGS Lidar", "USGS 3D Elevation Program"},
-	{"doi:10.5281/zenodo.8174931", "Qian Shi et al. (doi:10.5281/zenodo.8174931, CC BY 4.0)"},
+	{"doi:10.5281/zenodo.8174931", "Qian Shi et al., A First High-quality Vector Data of Buildings in East Asian Countries Based on a Comprehensive Large-scale Mapping Framework (doi:10.5281/zenodo.8174931, CC BY 4.0)"},
 	{"Instituto Geográfico Nacional (España)", "Work derived from BTN 2024 ign.es (CC BY 4.0)"},
 	{"City of Vancouver", "Contains information licensed under the Open Government Licence – Vancouver from the City of Vancouver, BC, Canada"},
 }
@@ -129,11 +129,15 @@ func (r CreditRule) Credit(s Sources) string {
 	return strings.Join(parts, "; ")
 }
 
-// CheckCreditPart reports whether part can be one credit part: non-empty
-// after trimming, free of ";" (the separator), and printable on one line.
+// CheckCreditPart reports whether part can be one credit part: non-empty,
+// without leading or trailing white space, free of ";" (the separator), and
+// printable on one line.
 func CheckCreditPart(part string) error {
 	if strings.TrimSpace(part) == "" {
 		return fmt.Errorf("worldtiles: credit part %q is empty", part)
+	}
+	if strings.TrimSpace(part) != part {
+		return fmt.Errorf("worldtiles: credit part %q has leading or trailing white space", part)
 	}
 	if strings.Contains(part, ";") {
 		return fmt.Errorf("worldtiles: credit part %q contains %q, the separator between credit parts", part, ";")

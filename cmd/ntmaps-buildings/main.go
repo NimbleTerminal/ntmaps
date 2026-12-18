@@ -439,6 +439,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	// so a dataset baked with another is refused below.
 	credit := runCredit{attribution: *attribution}
 	switch {
+	case len(old) > 0 && !attributionGiven && len(extraCredits) == 0 && old[0].Credit == nil && old[0].Attribution == "":
+		return fail(1, fmt.Errorf("%s records no credit (manifest %s): give -credit parts or -attribution, and rebake with -force", *out, worldtiles.ManifestPath(*out, old[0].Cell)))
 	case len(old) > 0 && !attributionGiven && len(extraCredits) == 0 && old[0].Credit != nil:
 		credit = scopedCredit(old[0].Credit.Extra)
 	case len(old) > 0 && !attributionGiven && len(extraCredits) == 0:

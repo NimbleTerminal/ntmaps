@@ -238,7 +238,7 @@ func BakeCell(ctx context.Context, cell Tile, buildings []Building, o BakeOption
 				return nil, rep, fmt.Errorf("worldtiles: bake cell: building %q: %w", buildingName(b), err)
 			}
 			if src == 0 {
-				return nil, rep, fmt.Errorf("worldtiles: bake cell: building %q has no sources to credit", buildingName(b))
+				return nil, rep, fmt.Errorf("worldtiles: bake cell: building %q: the extract row lists no source datasets, so it cannot be credited: fix the extract, or bake with -attribution to write one fixed credit", buildingName(b))
 			}
 			b.sources = src
 			rep.Sources |= src

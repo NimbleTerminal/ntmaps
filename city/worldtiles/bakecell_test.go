@@ -1506,8 +1506,9 @@ func TestBakeCellScopedErrors(t *testing.T) {
 	}
 
 	none := boxBuilding("no-sources", cell.South()+0.2, cell.West()+0.2, LeafLevel)
-	if err := bake(BakeOptions{Credit: rule}, ok, none); err == nil || !strings.Contains(err.Error(), "no-sources") {
-		t.Errorf("a building with no sources: error %v, want one naming its id", err)
+	if err := bake(BakeOptions{Credit: rule}, ok, none); err == nil || !strings.Contains(err.Error(), "no-sources") ||
+		!strings.Contains(err.Error(), "lists no source datasets") || !strings.Contains(err.Error(), "-attribution") {
+		t.Errorf("a building with no sources: error %v, want one naming its id and what to do", err)
 	}
 	// Override mode does not look at sources.
 	if err := bake(BakeOptions{Copyright: "c"}, ok, none); err != nil {
