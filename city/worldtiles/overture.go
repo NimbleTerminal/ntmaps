@@ -276,6 +276,10 @@ type Building struct {
 	// Sources are the distinct dataset names of the building's own row and of
 	// every part that stands for it, sorted; nil when there are none.
 	Sources []string
+
+	// sources is Sources parsed against the credit table, set by BakeCell on
+	// its own copy of a building in scoped mode.
+	sources Sources
 }
 
 // Assemble groups features into buildings. A building with HasParts and at

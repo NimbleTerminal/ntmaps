@@ -1438,3 +1438,99 @@ func TestBakeCellOutlinesTheMesherRefusesOrSimplifies(t *testing.T) {
 		t.Error("the cell's splats are the same with the long outline as without: it is not drawn from afar")
 	}
 }
+
+// glbCopyright is the asset.copyright every glb of r carries; it fails when
+// r has no glb or its glbs differ.
+func glbCopyright(t *testing.T, r TileResult) string {
+	t.Helper()
+	var got []string
+	for _, glb := range [][]byte{r.GLB, r.MeshGLB, r.SplatGLB} {
+		if glb != nil {
+			doc, _ := parseGLB(t, glb)
+			got = append(got, doc.Asset.Copyright)
+		}
+	}
+	if len(got) == 0 || slices.Compare(slices.Compact(slices.Clone(got)), got[:1]) != 0 {
+		t.Fatalf("tile %s: glb copyrights %q, want one or more equal", tileName(r.Tile), got)
+	}
+	return got[0]
+}
+
+func TestBakeCellScopedCredits(t *testing.T) {
+	_, cell := fixtureBuildings(t)
+	south, west := cell.South()+0.1, cell.West()+0.1
+	a := boxBuilding("a", south, west, LeafLevel)
+	a.Sources = []string{"Microsoft ML Buildings"}
+	b := boxBuilding("b", south+0.05, west+0.05, LeafLevel)
+	b.Sources = []string{"City of Vancouver", "OpenStreetMap"}
+	buildings := []Building{a, b}
+	leafA, leafB := TileAt(LeafLevel, a.Lat, a.Lon), TileAt(LeafLevel, b.Lat, b.Lon)
+	if leafA == leafB || TileAt(BakeLevel, b.Lat, b.Lon) != cell || TileAt(BakeLevel, a.Lat, a.Lon) != cell {
+		t.Fatalf("fixture: leaves %v and %v, cell %v", leafA, leafB, cell)
+	}
+	rule := CreditRule{Extra: []string{"Extra"}}
+	for _, layout := range []Layout{Single, Split} {
+		t.Run(string(layout), func(t *testing.T) {
+			res, rep := mustBake(t, cell, buildings, BakeOptions{Layout: layout, Credit: &rule})
+			for tile, want := range map[Tile]Sources{
+				leafA: Microsoft,
+				leafB: OSM | Vancouver,
+				cell:  OSM | Microsoft | Vancouver,
+			} {
+				got := glbCopyright(t, resultAt(t, res, tile))
+				if got != rule.Credit(want) {
+					t.Errorf("tile %s: copyright %q, want %q", tileName(tile), got, rule.Credit(want))
+				}
+			}
+			if got := glbCopyright(t, resultAt(t, res, leafA)); strings.Contains(got, "Vancouver") || strings.Contains(got, "OpenStreetMap") {
+				t.Errorf("the Microsoft-only leaf credits %q", got)
+			}
+			if rep.Sources != OSM|Microsoft|Vancouver {
+				t.Errorf("cell sources %v, want OpenStreetMap, Microsoft ML Buildings and City of Vancouver", rep.Sources.Names())
+			}
+		})
+	}
+}
+
+func TestBakeCellScopedErrors(t *testing.T) {
+	_, cell := fixtureBuildings(t)
+	rule := &CreditRule{}
+	bake := func(o BakeOptions, bs ...Building) error {
+		_, _, err := BakeCell(context.Background(), cell, bs, o)
+		return err
+	}
+	ok := boxBuilding("ok", cell.South()+0.1, cell.West()+0.1, LeafLevel)
+	ok.Sources = []string{"OpenStreetMap"}
+	if err := bake(BakeOptions{Credit: rule}, ok); err != nil {
+		t.Fatal(err)
+	}
+
+	none := boxBuilding("no-sources", cell.South()+0.2, cell.West()+0.2, LeafLevel)
+	if err := bake(BakeOptions{Credit: rule}, ok, none); err == nil || !strings.Contains(err.Error(), "no-sources") {
+		t.Errorf("a building with no sources: error %v, want one naming its id", err)
+	}
+	// Override mode does not look at sources.
+	if err := bake(BakeOptions{Copyright: "c"}, ok, none); err != nil {
+		t.Errorf("override mode: %v", err)
+	}
+
+	survey := boxBuilding("surveyed", cell.South()+0.2, cell.West()+0.2, LeafLevel)
+	survey.Sources = []string{"OpenStreetMap", "Survey"}
+	err := bake(BakeOptions{Credit: rule}, ok, survey)
+	if err == nil || !strings.Contains(err.Error(), "Survey") || !strings.Contains(err.Error(), "surveyed") {
+		t.Errorf("an unknown source: error %v, want one naming the source and the building", err)
+	}
+	if err := bake(BakeOptions{Copyright: "c"}, ok, survey); err != nil {
+		t.Errorf("override mode: %v", err)
+	}
+
+	if err := bake(BakeOptions{Credit: rule, Copyright: "c"}, ok); err == nil {
+		t.Error("a credit rule and a copyright: no error")
+	}
+
+	// A building outside the cell is ignored, whatever its sources.
+	outside := boxBuilding("outside", cell.South()-1, cell.West()-1, LeafLevel)
+	if err := bake(BakeOptions{Credit: rule}, ok, outside); err != nil {
+		t.Errorf("a building outside the cell: %v", err)
+	}
+}

@@ -43,8 +43,15 @@ type BakeOptions struct {
 	// Roofs colours the buildings it has a row for (Roofs.Colors), and
 	// through them a cell's fallback colour for the rest; nil means the
 	// default colours everywhere.
-	Roofs     Roofs
+	Roofs Roofs
+	// Copyright is the credit every glb carries (override mode). It is not
+	// checked against the buildings' sources.
 	Copyright string
+	// Credit, when set, turns scoped mode on: each tile's glbs carry
+	// Credit.Credit of the sources of the buildings centred in the tile, and
+	// a building with no sources, or one not in the credit table, is an
+	// error. It and a non-empty Copyright are exclusive.
+	Credit    *CreditRule
 	Generator string
 	// Layout is the dataset's: Single, or the zero value, for one glb per
 	// tile (TileResult.GLB), Split for a mesh glb and a splat glb.
@@ -125,6 +132,9 @@ type CellReport struct {
 	FallbackRoof                                          [3]uint8
 	HasFallbackRoof                                       bool
 	SkippedPolar                                          bool
+	// Sources, in scoped mode (BakeOptions.Credit) only, is the union of the
+	// sources of every building in the cell, meshed or not.
+	Sources Sources `json:",omitempty"`
 }
 
 // Polar reports whether t reaches beyond 85 degrees north or south, where
@@ -197,6 +207,9 @@ func BakeCell(ctx context.Context, cell Tile, buildings []Building, o BakeOption
 	if o.Layout != Single && o.Layout != Split {
 		return nil, rep, fmt.Errorf("worldtiles: bake cell: layout %q is not %q or %q", o.Layout, Single, Split)
 	}
+	if o.Credit != nil && o.Copyright != "" {
+		return nil, rep, fmt.Errorf("worldtiles: bake cell: both a credit rule and a fixed copyright %q are set", o.Copyright)
+	}
 	if cell.Polar() {
 		rep.SkippedPolar = true
 		return nil, rep, nil
@@ -218,6 +231,17 @@ func BakeCell(ctx context.Context, cell Tile, buildings []Building, o BakeOption
 		}
 		if int(b.Rule) >= len(rep.ByRule) {
 			return nil, rep, fmt.Errorf("worldtiles: bake cell: building %q: unknown height rule %d", firstFootprintID(b), b.Rule)
+		}
+		if o.Credit != nil {
+			src, err := ParseSources(b.Sources)
+			if err != nil {
+				return nil, rep, fmt.Errorf("worldtiles: bake cell: building %q: %w", buildingName(b), err)
+			}
+			if src == 0 {
+				return nil, rep, fmt.Errorf("worldtiles: bake cell: building %q has no sources to credit", buildingName(b))
+			}
+			b.sources = src
+			rep.Sources |= src
 		}
 		in = append(in, b)
 		rep.Buildings++
@@ -363,6 +387,17 @@ func bakeTile(t Tile, buildings []Building, leaf bool, o BakeOptions, limit int,
 	origin := city.Geodetic{Lat: lat, Lon: lon}
 	res := TileResult{Tile: t, Buildings: len(buildings), Meshed: len(drawn), Leaf: leaf}
 
+	// Every glb of the tile carries one credit: the fixed copyright, or the
+	// sources of every building centred in the tile, meshed or splatted.
+	copyright := o.Copyright
+	if o.Credit != nil {
+		var src Sources
+		for _, b := range buildings {
+			src |= b.sources
+		}
+		copyright = o.Credit.Credit(src)
+	}
+
 	var m city.Mesh
 	var features *bake.Features
 	if len(footprints) > 0 {
@@ -422,19 +457,19 @@ func bakeTile(t Tile, buildings []Building, leaf bool, o BakeOptions, limit int,
 	hasMesh := len(m.Indices) > 0
 	if o.Layout == Split {
 		if hasMesh {
-			glb, err := bake.EncodeQuantizedTileFeatures(m, features, origin, o.Generator, o.Copyright)
+			glb, err := bake.EncodeQuantizedTileFeatures(m, features, origin, o.Generator, copyright)
 			if res.MeshGLB, err = checkTile(Meshes, t, glb, err, limit); err != nil {
 				return TileResult{}, fmt.Errorf("worldtiles: bake cell: %w", err)
 			}
 		}
 		if len(splats) > 0 {
-			glb, err := bake.EncodeSplatTile(splats, origin, o.Generator, o.Copyright)
+			glb, err := bake.EncodeSplatTile(splats, origin, o.Generator, copyright)
 			if res.SplatGLB, err = checkTile(Splats, t, glb, err, limit); err != nil {
 				return TileResult{}, fmt.Errorf("worldtiles: bake cell: %w", err)
 			}
 		}
 	} else if hasMesh || len(splats) > 0 {
-		glb, err := bake.EncodeTileFeatures(m, features, splats, origin, o.Generator, o.Copyright)
+		glb, err := bake.EncodeTileFeatures(m, features, splats, origin, o.Generator, copyright)
 		if res.GLB, err = checkTile(Tiles, t, glb, err, limit); err != nil {
 			return TileResult{}, fmt.Errorf("worldtiles: bake cell: %w", err)
 		}
@@ -486,6 +521,14 @@ func compareTiles(a, b Tile) int {
 
 func boundsOf(t Tile) city.Bounds {
 	return city.Bounds{South: t.South(), West: t.West(), North: t.North(), East: t.East()}
+}
+
+// buildingName names b in an error: its id, or its first footprint's.
+func buildingName(b Building) string {
+	if b.ID != "" {
+		return b.ID
+	}
+	return firstFootprintID(b)
 }
 
 func firstFootprintID(b Building) string {
