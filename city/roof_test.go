@@ -6,9 +6,11 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"image/color"
 	"math"
 	"os"
+	"runtime"
 	"slices"
 	"testing"
 )
@@ -437,6 +439,33 @@ func TestRoofMeshEdgeCasesAndRejections(t *testing.T) {
 // hashSceneMeshes digests every volume's ID, resolved Height, micrometer-rounded
 // vertex positions and micro-unit normals, RGBA colors, and triangle indices so
 // the digest is architecture-independent (FMA arm64 vs non-FMA amd64/wasm).
+// meshHash is a hashSceneMeshes result recorded from the code before RoofMesh
+// split roofs from walls. Go fuses multiply-adds on arm64 but not on amd64, so
+// a coordinate can round to the other side of a 1e-6 step of the hash: amd64
+// holds the amd64 hash where it differs from arm64's, and is empty otherwise.
+type meshHash struct{ arm64, amd64 string }
+
+// checkMeshHash reports a mesh hash that differs from the one recorded for
+// runtime.GOARCH. A GOARCH with none recorded logs its hash instead, since
+// other architectures may fuse differently again.
+func checkMeshHash(t *testing.T, name, got string, want meshHash) {
+	t.Helper()
+	w := want.arm64
+	switch runtime.GOARCH {
+	case "arm64":
+	case "amd64":
+		if want.amd64 != "" {
+			w = want.amd64
+		}
+	default:
+		t.Logf("%s mesh hash on %s, which has none recorded: %s", name, runtime.GOARCH, got)
+		return
+	}
+	if got != w {
+		t.Errorf("%s mesh hash changed on %s:\n got: %s\nwant: %s", name, runtime.GOARCH, got, w)
+	}
+}
+
 func hashSceneMeshes(s Scene) string {
 	h := sha256.New()
 	var buf [8]byte
@@ -538,10 +567,8 @@ func TestBuildingMeshesUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const wantSyntheticFlat = "62e17a802c99de01e8bc53ae5f7de12d792edf7a8c80cfc278c0f901fb3b212e"
-	if got := hashSceneMeshes(sFlat); got != wantSyntheticFlat {
-		t.Fatalf("synthetic-flat mesh hash changed:\n got: %s\nwant: %s", got, wantSyntheticFlat)
-	}
+	checkMeshHash(t, "synthetic-flat", hashSceneMeshes(sFlat),
+		meshHash{arm64: "62e17a802c99de01e8bc53ae5f7de12d792edf7a8c80cfc278c0f901fb3b212e"})
 
 	// Verify RoofMesh emits the exact roof prefix of every pitched volume in Build.
 	for _, vol := range sFlat.Buildings {
@@ -577,20 +604,21 @@ func TestBuildingMeshesUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const wantSyntheticTerrain = "5d5509898710ee839030167d03c77a89a41506e9b4aaeaba89881002a6ac312c"
-	if got := hashSceneMeshes(sTerr); got != wantSyntheticTerrain {
-		t.Fatalf("synthetic-terrain mesh hash changed:\n got: %s\nwant: %s", got, wantSyntheticTerrain)
-	}
+	checkMeshHash(t, "synthetic-terrain", hashSceneMeshes(sTerr),
+		meshHash{arm64: "5d5509898710ee839030167d03c77a89a41506e9b4aaeaba89881002a6ac312c"})
 
 	bundled := []struct {
 		file    string
 		terrain bool
-		want    string
+		want    meshHash
 	}{
-		{"neighborhood.json", false, "4468cecfc05ff72250b67e59d1d85a070e5d666a9c3ca800845a6135e6868cba"},
-		{"heidelberg.json", false, "12741fde99fd8c9605da4d7cbeeff74a6ab94270a8a6fd108452d71d3b2dc6d3"},
-		{"heidelberg.json", true, "2060f19c538ba383f0158bb0567671ae91412f1242f35f114edf9a44711b16eb"},
-		{"stamford.json", false, "c32dc0d24ead425ac083483a97c8ca3bd5b6b49bc9f5fb490a95b066f9df7089"},
+		{"neighborhood.json", false, meshHash{
+			arm64: "4468cecfc05ff72250b67e59d1d85a070e5d666a9c3ca800845a6135e6868cba",
+			amd64: "82fae4e9e901f297d08922829d9541ea7d6abc9631b1275b0d3bbdf10d94296c",
+		}},
+		{"heidelberg.json", false, meshHash{arm64: "12741fde99fd8c9605da4d7cbeeff74a6ab94270a8a6fd108452d71d3b2dc6d3"}},
+		{"heidelberg.json", true, meshHash{arm64: "2060f19c538ba383f0158bb0567671ae91412f1242f35f114edf9a44711b16eb"}},
+		{"stamford.json", false, meshHash{arm64: "c32dc0d24ead425ac083483a97c8ca3bd5b6b49bc9f5fb490a95b066f9df7089"}},
 	}
 	for _, tc := range bundled {
 		raw, err := os.ReadFile("../examples/internal/cityview/" + tc.file)
@@ -620,8 +648,6 @@ func TestBuildingMeshesUnchanged(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := hashSceneMeshes(s); got != tc.want {
-			t.Fatalf("%s (terrain=%v) mesh hash changed:\n got: %s\nwant: %s", tc.file, tc.terrain, got, tc.want)
-		}
+		checkMeshHash(t, fmt.Sprintf("%s (terrain=%v)", tc.file, tc.terrain), hashSceneMeshes(s), tc.want)
 	}
 }
