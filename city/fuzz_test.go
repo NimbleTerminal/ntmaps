@@ -381,6 +381,11 @@ func FuzzRoofMesh(f *testing.F) {
 		}
 
 		_ = ParseRoofShape(string(shape))
+		if deg, ok := ParseRoofDirection(string(data[pos:])); ok {
+			if !finite(deg) || deg < 0 || deg >= 360 {
+				t.Fatalf("ParseRoofDirection(%q) = (%g, true)", string(data[pos:]), deg)
+			}
+		}
 		roof, ends, ok := RoofMesh(outer, holes, h)
 		if !ok {
 			if len(roof.Vertices) != 0 || len(roof.Indices) != 0 || len(ends.Vertices) != 0 || len(ends.Indices) != 0 {

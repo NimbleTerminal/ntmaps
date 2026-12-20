@@ -194,7 +194,14 @@ var compassDegrees = map[string]float64{
 	"nnw": 337.5,
 }
 
-func parseRoofDirection(s string) (float64, bool) {
+// ParseRoofDirection parses an OpenStreetMap Simple 3D Buildings roof:direction
+// tag into degrees clockwise from North wrapped to [0, 360). It accepts
+// 16-point compass abbreviations (N, NNE, ..., NW, NNW), full cardinal and
+// intercardinal names (north, northeast, east, southeast, south, southwest,
+// west, northwest), or numeric degrees, case-insensitive with surrounding
+// whitespace and an optional trailing "°". Empty or unreadable values return
+// (0, false), never NaN or Inf.
+func ParseRoofDirection(s string) (degrees float64, ok bool) {
 	s = strings.TrimSpace(strings.ToLower(s))
 	s = strings.TrimSuffix(s, "°")
 	s = strings.TrimSpace(s)
@@ -218,7 +225,7 @@ func parseRoofDirection(s string) (float64, bool) {
 func (p HeightPolicy) Resolve(tags map[string]string) Height {
 	shape := ParseRoofShape(tags["roof:shape"])
 	h := Height{Top: p.DefaultHeight, Source: HeightDefault, RoofShape: shape}
-	if dir, ok := parseRoofDirection(tags["roof:direction"]); ok {
+	if dir, ok := ParseRoofDirection(tags["roof:direction"]); ok {
 		h.RoofDirection = dir
 		h.HasRoofDirection = true
 	}

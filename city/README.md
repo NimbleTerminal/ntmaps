@@ -107,7 +107,9 @@ expands around them with a 14-meter apron.
 
 For callers that build and texture their own facade walls, `ParseRoofShape`
 maps an OpenStreetMap `roof:shape` tag to a modeled `RoofShape` (`round`, an
-S3DB barrel vault, resolves to `RoofFlat`, not `RoofDome`), and
+S3DB barrel vault, resolves to `RoofFlat`, not `RoofDome`),
+`ParseRoofDirection` parses `roof:direction` compass names or degree azimuths
+into degrees clockwise from north in `[0, 360)`, and
 `RoofMesh(outer, holes, h)` builds the geometry above `h.Eaves` alone as two
 opaque-white meshes without walls below `h.Eaves` or a floor: `roof` (the
 pitched or curved roof surfaces, including mansard and gambrel lower curb

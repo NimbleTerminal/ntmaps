@@ -34,6 +34,8 @@
   surfaces and their vertical gable or skillion end walls above `Height.Eaves`
   separately from the walls below (`round`, a barrel vault, remains
   `RoofFlat`).
+- `city` adds `ParseRoofDirection` to parse 16-point compass names and degree
+  azimuths (`roof:direction`) into degrees clockwise from north in `[0, 360)`.
 - `city/worldtiles` adds `Sources`, `ParseSources`, `CreditRule`,
   `CheckCreditPart` and `CreditTableVersion`, `Building.Sources`,
   `BakeOptions.Credit`, `CellReport.Sources`, `OverviewOptions.Credit` and

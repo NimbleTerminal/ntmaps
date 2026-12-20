@@ -49,6 +49,60 @@ func TestParseRoofShape(t *testing.T) {
 	}
 }
 
+func TestParseRoofDirection(t *testing.T) {
+	good := []struct {
+		in   string
+		want float64
+	}{
+		{"N", 0}, {"n", 0}, {"north", 0}, {"North", 0},
+		{"NNE", 22.5}, {"nne", 22.5},
+		{"NE", 45}, {"ne", 45}, {"northeast", 45}, {"NorthEast", 45},
+		{"ENE", 67.5}, {"ene", 67.5},
+		{"E", 90}, {" e ", 90}, {"east", 90}, {"EAST", 90},
+		{"ESE", 112.5}, {"ese", 112.5},
+		{"SE", 135}, {"se", 135}, {"southeast", 135},
+		{"SSE", 157.5}, {"sse", 157.5},
+		{"S", 180}, {"s", 180}, {"south", 180},
+		{"SSW", 202.5}, {"ssw", 202.5},
+		{"SW", 225}, {"sw", 225}, {"southwest", 225},
+		{"WSW", 247.5}, {"wsw", 247.5},
+		{"W", 270}, {"w", 270}, {"west", 270},
+		{"WNW", 292.5}, {"wnw", 292.5},
+		{"NW", 315}, {"nw", 315}, {"northwest", 315},
+		{"NNW", 337.5}, {"nnw", 337.5},
+		{"0", 0},
+		{"-0", 0},
+		{"360", 0},
+		{"-360", 0},
+		{"90", 90},
+		{"-90", 270},
+		{"450", 90},
+		{"90°", 90},
+		{" 90 ° ", 90},
+		{"-90°", 270},
+		{"247.5°", 247.5},
+		{"-1e-20", 0},
+	}
+	for _, tc := range good {
+		got, ok := ParseRoofDirection(tc.in)
+		if !ok || !finite(got) || got < 0 || got >= 360 || math.Abs(got-tc.want) > 1e-9 {
+			t.Fatalf("ParseRoofDirection(%q) = (%g, %v), want (%g, true)", tc.in, got, ok, tc.want)
+		}
+	}
+
+	bad := []string{
+		"", "   ", "°", " ° ", "up", "along", "across",
+		"NaN", "-NaN", "+NaN", "Inf", "+Inf", "-Inf", "infinity",
+		"90deg", "north-east", "1e500",
+	}
+	for _, in := range bad {
+		got, ok := ParseRoofDirection(in)
+		if ok || !finite(got) || got != 0 {
+			t.Fatalf("ParseRoofDirection(%q) = (%g, %v), want (0, false)", in, got, ok)
+		}
+	}
+}
+
 func checkRoofAndEnds(t *testing.T, label string, outer []Vec3, holes [][]Vec3, h Height, roof, ends Mesh, wantEnds bool) {
 	t.Helper()
 	if len(roof.Indices) == 0 || len(roof.Indices)%3 != 0 {
