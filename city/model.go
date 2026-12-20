@@ -20,6 +20,7 @@ func (p Coordinate) Valid() bool {
 	return finite(p.Lat) && finite(p.Lon) && math.Abs(p.Lat) <= 85 && math.Abs(p.Lon) <= 180
 }
 func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
+func finiteVec(v Vec3) bool { return finite(v.X) && finite(v.Y) && finite(v.Z) }
 
 type Bounds struct {
 	South float64 `json:"south"`
@@ -148,7 +149,12 @@ func positive(s string) (float64, bool) {
 	return v, e == nil && finite(v) && v > 0 && v <= 200
 }
 
-func parseRoofShape(s string) RoofShape {
+// ParseRoofShape maps an OpenStreetMap Simple 3D Buildings roof:shape tag
+// (trimmed and case-insensitive) to a modeled RoofShape: pyramidal, gabled,
+// skillion, hipped (and half-hipped), mansard, dome (and onion), or gambrel.
+// Empty, flat, and unmodeled values—including "round" (an S3DB barrel vault
+// arched along one ridge axis, not a radial dome cupola)—return RoofFlat.
+func ParseRoofShape(s string) RoofShape {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "pyramidal":
 		return RoofPyramidal
@@ -210,7 +216,7 @@ func parseRoofDirection(s string) (float64, bool) {
 // Eaves separates the facade wall top from the pitched roof crown.
 // Malformed tags never poison the scene with NaN/Inf.
 func (p HeightPolicy) Resolve(tags map[string]string) Height {
-	shape := parseRoofShape(tags["roof:shape"])
+	shape := ParseRoofShape(tags["roof:shape"])
 	h := Height{Top: p.DefaultHeight, Source: HeightDefault, RoofShape: shape}
 	if dir, ok := parseRoofDirection(tags["roof:direction"]); ok {
 		h.RoofDirection = dir

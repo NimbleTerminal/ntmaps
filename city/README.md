@@ -105,6 +105,16 @@ the parts.
 When boundary-straddling buildings extend outside `Bounds`, `Scene.Ground`
 expands around them with a 14-meter apron.
 
+For callers that build and texture their own facade walls, `ParseRoofShape`
+maps an OpenStreetMap `roof:shape` tag to a modeled `RoofShape` (`round`, an
+S3DB barrel vault, resolves to `RoofFlat`, not `RoofDome`), and
+`RoofMesh(outer, holes, h)` builds the geometry above `h.Eaves` alone as two
+opaque-white meshes without walls below `h.Eaves` or a floor: `roof` (the
+pitched or curved roof surfaces, including mansard and gambrel lower curb
+slopes) and `ends` (the vertical gable triangles and skillion upper walls above
+`h.Eaves`), returning `ok == false` with empty meshes when the shape is flat or
+cannot be built for that footprint.
+
 When `BuildOptions.Elevation` (`ElevationFunc`) is supplied, `BuildWithOptions`
 subdivides `Scene.Ground` into a `TerrainGrid × TerrainGrid` heightfield mesh
 (`Scene.Terrain`, default `32`, max `256`) with smooth central-difference

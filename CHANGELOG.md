@@ -30,6 +30,10 @@
 
 ### Libraries
 
+- `city` adds `RoofMesh` and `ParseRoofShape` to build pitched and curved roof
+  surfaces and their vertical gable or skillion end walls above `Height.Eaves`
+  separately from the walls below (`round`, a barrel vault, remains
+  `RoofFlat`).
 - `city/worldtiles` adds `Sources`, `ParseSources`, `CreditRule`,
   `CheckCreditPart` and `CreditTableVersion`, `Building.Sources`,
   `BakeOptions.Credit`, `CellReport.Sources`, `OverviewOptions.Credit` and

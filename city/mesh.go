@@ -451,7 +451,7 @@ func cleanRing(r []Vec3) ([]Vec3, error) {
 			}
 		}
 	}
-	if math.Abs(area) < .01 {
+	if !finite(area) || math.Abs(area) < .01 {
 		return nil, fmt.Errorf("degenerate footprint")
 	}
 	if area < 0 {

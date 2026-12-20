@@ -2,6 +2,7 @@ package city
 
 import (
 	"bytes"
+	"encoding/binary"
 	"math"
 	"testing"
 )
@@ -147,8 +148,6 @@ func checkScene(t *testing.T, s Scene) {
 	}
 }
 
-func finiteVec(v Vec3) bool { return finite(v.X) && finite(v.Y) && finite(v.Z) }
-
 // FuzzGeoRoundTrip exercises WGS84 Geodetic/ECEF/ENU and Projection across
 // arbitrary coordinates, heights, and local offsets without panicking or
 // losing millimeter accuracy in normal terrestrial bounds.
@@ -237,5 +236,196 @@ func FuzzReadFootprints(f *testing.F) {
 				}
 			}
 		}
+	})
+}
+
+func encodeFuzzRoofSeed(rawFloat bool, shapeIdx, flags byte, base, eaves, top, dir float64, outer [][2]float64, holes [][][2]float64) []byte {
+	var buf bytes.Buffer
+	buf.WriteByte(shapeIdx)
+	if rawFloat {
+		flags |= 0x80
+	}
+	buf.WriteByte(flags)
+	buf.WriteByte(byte(len(outer)))
+	buf.WriteByte(byte(len(holes)))
+	putF := func(v float64) {
+		if rawFloat {
+			var b [8]byte
+			binary.LittleEndian.PutUint64(b[:], math.Float64bits(v))
+			buf.Write(b[:])
+		} else {
+			var b [2]byte
+			q := int16(max(-32000, min(32000, math.Round(v*20))))
+			binary.LittleEndian.PutUint16(b[:], uint16(q))
+			buf.Write(b[:])
+		}
+	}
+	putF(base)
+	putF(eaves)
+	putF(top)
+	putF(dir)
+	for _, p := range outer {
+		putF(p[0])
+		putF(p[1])
+	}
+	for _, h := range holes {
+		buf.WriteByte(byte(len(h)))
+		for _, p := range h {
+			putF(p[0])
+			putF(p[1])
+		}
+	}
+	return buf.Bytes()
+}
+
+// FuzzRoofMesh feeds arbitrary rings, courtyard holes, and Height parameters
+// (both meter-scale and raw IEEE-754 float64 bit patterns) into RoofMesh.
+// Rejected inputs must return empty meshes; accepted roofs must have finite
+// geometry within [h.Eaves, h.Top], valid indices, upward roof normals, and
+// vertical end-wall normals.
+func FuzzRoofMesh(f *testing.F) {
+	rect := [][2]float64{{-12, -7}, {12, -7}, {12, 7}, {-12, 7}}
+	lRing := [][2]float64{{0, 0}, {18, 0}, {18, 8}, {8, 8}, {8, 14}, {0, 14}}
+	hole := [][2]float64{{-4, -3}, {4, -3}, {4, 3}, {-4, 3}}
+	for idx := byte(0); idx < 9; idx++ {
+		f.Add(encodeFuzzRoofSeed(false, idx, 0, 0, 10, 15, 0, rect, nil))
+		f.Add(encodeFuzzRoofSeed(false, idx, 0x03, 0, 8, 14, 135, lRing, nil))
+	}
+	f.Add(encodeFuzzRoofSeed(false, 0, 0x01, 0, 10, 16, 45, rect, [][][2]float64{hole}))
+	f.Add(encodeFuzzRoofSeed(true, 2, 0x01, 0, 3.1, 14.7, math.NaN(), rect, nil))
+	f.Add(encodeFuzzRoofSeed(true, 1, 0, 0, -1e308, 1e308, 0, [][2]float64{{0, 0}, {1e200, 0}, {1e200, 1e200}}, nil))
+	f.Add([]byte{})
+
+	shapes := []RoofShape{
+		RoofSkillion, RoofPyramidal, RoofGabled, RoofHipped,
+		RoofMansard, RoofDome, RoofGambrel, RoofFlat, "", "round",
+	}
+
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) < 4 || len(data) > 4096 {
+			return
+		}
+		shape := shapes[int(data[0])%len(shapes)]
+		flags := data[1]
+		rawFloat := flags&0x80 != 0
+		nOuter := int(data[2]) % 65
+		nHoles := int(data[3]) % 5
+		pos := 4
+
+		readF := func() (float64, bool) {
+			if rawFloat {
+				if pos+8 > len(data) {
+					return 0, false
+				}
+				v := math.Float64frombits(binary.LittleEndian.Uint64(data[pos : pos+8]))
+				pos += 8
+				return v, true
+			}
+			if pos+2 > len(data) {
+				return 0, false
+			}
+			q := int16(binary.LittleEndian.Uint16(data[pos : pos+2]))
+			pos += 2
+			return float64(q) * 0.05, true
+		}
+
+		base, ok1 := readF()
+		eaves, ok2 := readF()
+		top, ok3 := readF()
+		dir, ok4 := readF()
+		if !ok1 || !ok2 || !ok3 || !ok4 {
+			return
+		}
+
+		outer := make([]Vec3, 0, nOuter)
+		for range nOuter {
+			x, okX := readF()
+			y, okY := readF()
+			if !okX || !okY {
+				break
+			}
+			z := 0.0
+			if flags&0x04 != 0 {
+				z = math.NaN() // Z of inputs must be ignored even if non-finite.
+			}
+			outer = append(outer, Vec3{X: x, Y: y, Z: z})
+		}
+
+		var holes [][]Vec3
+		for range nHoles {
+			if pos >= len(data) {
+				break
+			}
+			nh := int(data[pos]) % 17
+			pos++
+			hr := make([]Vec3, 0, nh)
+			for range nh {
+				x, okX := readF()
+				y, okY := readF()
+				if !okX || !okY {
+					break
+				}
+				hr = append(hr, Vec3{X: x, Y: y})
+			}
+			holes = append(holes, hr)
+		}
+
+		h := Height{
+			Base:             base,
+			Eaves:            eaves,
+			Top:              top,
+			RoofShape:        shape,
+			RoofDirection:    dir,
+			HasRoofDirection: flags&0x01 != 0,
+			RoofAcross:       flags&0x02 != 0,
+		}
+
+		_ = ParseRoofShape(string(shape))
+		roof, ends, ok := RoofMesh(outer, holes, h)
+		if !ok {
+			if len(roof.Vertices) != 0 || len(roof.Indices) != 0 || len(ends.Vertices) != 0 || len(ends.Indices) != 0 {
+				t.Fatalf("!ok returned non-empty meshes: roof=(%d,%d) ends=(%d,%d)",
+					len(roof.Vertices), len(roof.Indices), len(ends.Vertices), len(ends.Indices))
+			}
+			return
+		}
+
+		if h.RoofShape == "" || h.RoofShape == RoofFlat {
+			t.Fatalf("ok for flat/empty shape %q", h.RoofShape)
+		}
+		if !finite(h.Eaves) || !finite(h.Top) || !finite(h.Top-h.Eaves) || h.Top-h.Eaves <= 1e-4 {
+			t.Fatalf("ok for invalid height %+v", h)
+		}
+		if len(roof.Indices) == 0 || len(roof.Indices)%3 != 0 || len(ends.Indices)%3 != 0 {
+			t.Fatalf("bad index counts: roof=%d ends=%d", len(roof.Indices), len(ends.Indices))
+		}
+
+		checkM := func(name string, m Mesh, wantRoof bool) {
+			for _, idx := range m.Indices {
+				if int(idx) >= len(m.Vertices) {
+					t.Fatalf("%s index %d >= %d", name, idx, len(m.Vertices))
+				}
+			}
+			for i, v := range m.Vertices {
+				if !finiteVec(v.Position) || !finiteVec(v.Normal) {
+					t.Fatalf("%s vertex %d non-finite: %+v", name, i, v)
+				}
+				if v.Position.Z < h.Eaves || v.Position.Z > h.Top {
+					t.Fatalf("%s vertex %d Z=%g outside [%g, %g]", name, i, v.Position.Z, h.Eaves, h.Top)
+				}
+				nl := math.Sqrt(v.Normal.X*v.Normal.X + v.Normal.Y*v.Normal.Y + v.Normal.Z*v.Normal.Z)
+				if !finite(nl) || math.Abs(nl-1) > 1e-4 {
+					t.Fatalf("%s vertex %d bad normal %+v (len=%g)", name, i, v.Normal, nl)
+				}
+				if wantRoof && v.Normal.Z <= 0 {
+					t.Fatalf("roof vertex %d non-upward normal %+v", i, v.Normal)
+				}
+				if !wantRoof && math.Abs(v.Normal.Z) > 1e-9 {
+					t.Fatalf("ends vertex %d non-vertical normal %+v", i, v.Normal)
+				}
+			}
+		}
+		checkM("roof", roof, true)
+		checkM("ends", ends, false)
 	})
 }

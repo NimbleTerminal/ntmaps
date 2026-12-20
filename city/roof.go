@@ -1,10 +1,32 @@
 package city
 
 import (
+	"fmt"
 	"image/color"
 	"math"
 	"slices"
 )
+
+var roofMeshDefaultColor = color.RGBA{R: 255, G: 255, B: 255, A: 255}
+
+type roofWallVert struct {
+	pos  Vec3
+	topZ float64
+}
+
+type roofWalls struct {
+	floorPoly []Vec3
+	floorTris []uint32
+	rings     [][]roofWallVert
+}
+
+func uniformWallRing(ring []Vec3, topZ float64) []roofWallVert {
+	out := make([]roofWallVert, len(ring))
+	for i, p := range ring {
+		out[i] = roofWallVert{pos: p, topZ: topZ}
+	}
+	return out
+}
 
 func clampBuildingHeight(h Height, maxHeight float64) Height {
 	roofRise := max(0, h.Top-h.Eaves)
@@ -20,59 +42,228 @@ func clampBuildingHeight(h Height, maxHeight float64) Height {
 	return h
 }
 
-func buildBuildingMesh(roofPoly []Vec3, roof []uint32, outer []Vec3, holes [][]Vec3, h Height, c color.RGBA) Mesh {
+// RoofMesh builds the roof geometry above h.Eaves for a local-frame building
+// footprint (X east, Y north, Z up), separated from the walls below h.Eaves
+// and the floor cap.
+//
+// outer is a simple footprint ring (open, either winding; an optional closing
+// vertex is also stripped) and holes are its optional interior courtyards
+// (either winding); input Z values are ignored. h supplies Eaves, Top,
+// RoofShape, RoofDirection/HasRoofDirection, and RoofAcross as returned by
+// HeightPolicy.Resolve (Eaves == Base is valid).
+//
+// roof holds the upward/outward-facing roof surfaces from h.Eaves to h.Top
+// (including mansard and gambrel lower curb slopes). ends holds the vertical
+// wall pieces above h.Eaves (gable triangles on gabled and gambrel roofs, and
+// a skillion roof's high side, sloped cheeks, and courtyard upper walls) so a
+// caller can texture them with wall materials; shapes whose perimeter rests on
+// h.Eaves all around (pyramidal, hipped, mansard, dome) return an empty ends
+// mesh. Vertex colors in both meshes are opaque white
+// (color.RGBA{R: 255, G: 255, B: 255, A: 255}).
+//
+// ok is false, with empty meshes, when h.RoofShape is empty or RoofFlat, when
+// Top - Eaves <= 1e-4, or when the shape cannot be built for the footprint
+// (the cases where Build falls back to a flat roof, such as courtyard holes on
+// shapes other than RoofSkillion, non-star-kernel footprints on radial shapes,
+// or degenerate/self-intersecting rings). Returned vertex positions and normals
+// are always finite.
+func RoofMesh(outer []Vec3, holes [][]Vec3, h Height) (roof, ends Mesh, ok bool) {
+	if !finite(h.Top) || !finite(h.Eaves) || (h.HasRoofDirection && !finite(h.RoofDirection)) {
+		return Mesh{}, Mesh{}, false
+	}
 	rise := h.Top - h.Eaves
-	if h.RoofShape == "" || h.RoofShape == RoofFlat || rise <= 1e-4 {
-		hFlat := h
-		hFlat.Eaves = hFlat.Top
-		return extrudeRings(roofPoly, roof, outer, holes, hFlat, c)
+	if h.RoofShape == "" || h.RoofShape == RoofFlat || !finite(rise) || rise <= 1e-4 {
+		return Mesh{}, Mesh{}, false
+	}
+	if len(holes) > 0 && h.RoofShape != RoofSkillion {
+		return Mesh{}, Mesh{}, false
+	}
+
+	cleanOuter, err := cleanLocalRing(outer)
+	if err != nil {
+		return Mesh{}, Mesh{}, false
+	}
+	var cleanHoles [][]Vec3
+	if len(holes) > 0 {
+		cleanHoles, err = cleanLocalHoles(cleanOuter, holes)
+		if err != nil {
+			return Mesh{}, Mesh{}, false
+		}
+	}
+
+	roofPoly := cleanOuter
+	if len(cleanHoles) > 0 {
+		roofPoly, err = bridgeHoles(cleanOuter, cleanHoles)
+		if err != nil {
+			return Mesh{}, Mesh{}, false
+		}
+	}
+	roofTris, err := triangulate(roofPoly)
+	if err != nil {
+		return Mesh{}, Mesh{}, false
+	}
+
+	roof, walls, built := buildRoof(roofPoly, roofTris, cleanOuter, cleanHoles, h, roofMeshDefaultColor)
+	if !built || len(roof.Indices) == 0 {
+		return Mesh{}, Mesh{}, false
+	}
+	for _, ring := range walls.rings {
+		for i, a := range ring {
+			b := ring[(i+1)%len(ring)]
+			appendEndWall(&ends, a.pos, b.pos, h.Eaves, a.topZ, b.topZ, roofMeshDefaultColor)
+		}
+	}
+	clampMeshZ(&roof, h.Eaves, h.Top)
+	clampMeshZ(&ends, h.Eaves, h.Top)
+	if !validRoofOutput(roof, h.Eaves, h.Top) || !validRoofOutput(ends, h.Eaves, h.Top) {
+		return Mesh{}, Mesh{}, false
+	}
+	return roof, ends, true
+}
+
+func clampMeshZ(m *Mesh, minZ, maxZ float64) {
+	for i := range m.Vertices {
+		z := m.Vertices[i].Position.Z
+		if z < minZ && z >= minZ-1e-9 {
+			m.Vertices[i].Position.Z = minZ
+		} else if z > maxZ && z <= maxZ+1e-9 {
+			m.Vertices[i].Position.Z = maxZ
+		}
+	}
+}
+
+func cleanLocalRing(in []Vec3) ([]Vec3, error) {
+	if len(in) < 3 || len(in) > maxRingPoints {
+		return nil, fmt.Errorf("unsupported open/oversized ring")
+	}
+	r := make([]Vec3, 0, len(in))
+	for _, p := range in {
+		if !finite(p.X) || !finite(p.Y) {
+			return nil, fmt.Errorf("invalid coordinate")
+		}
+		v := Vec3{X: p.X, Y: p.Y}
+		if len(r) == 0 || r[len(r)-1] != v {
+			r = append(r, v)
+		}
+	}
+	if len(r) > 1 && r[0] == r[len(r)-1] {
+		r = r[:len(r)-1]
+	}
+	return cleanRing(r)
+}
+
+func cleanLocalHoles(outer []Vec3, rawHoles [][]Vec3) ([][]Vec3, error) {
+	if len(rawHoles) > 32 {
+		return nil, fmt.Errorf("too many courtyard holes")
+	}
+	out := make([][]Vec3, 0, len(rawHoles))
+	for _, hr := range rawHoles {
+		h, err := cleanLocalRing(hr)
+		if err != nil {
+			return nil, err
+		}
+		// Reverse CCW -> CW so hole interiors lie on the right and wall normals face inward.
+		slices.Reverse(h)
+		for _, v := range h {
+			if !strictlyContains(outer, v) {
+				return nil, fmt.Errorf("hole outside outer footprint")
+			}
+		}
+		if ringsIntersect(outer, h) {
+			return nil, fmt.Errorf("hole intersects outer footprint")
+		}
+		for _, prev := range out {
+			if ringsIntersect(prev, h) || contains(prev, h[0]) || contains(h, prev[0]) {
+				return nil, fmt.Errorf("overlapping courtyard holes")
+			}
+		}
+		out = append(out, h)
+	}
+	return out, nil
+}
+
+func validRoofOutput(m Mesh, minZ, maxZ float64) bool {
+	if len(m.Indices)%3 != 0 {
+		return false
+	}
+	for _, idx := range m.Indices {
+		if int(idx) >= len(m.Vertices) {
+			return false
+		}
+	}
+	for _, v := range m.Vertices {
+		if !finiteVec(v.Position) || !finiteVec(v.Normal) {
+			return false
+		}
+		if v.Position.Z < minZ || v.Position.Z > maxZ {
+			return false
+		}
+		nl := math.Hypot(math.Hypot(v.Normal.X, v.Normal.Y), v.Normal.Z)
+		if !finite(nl) || math.Abs(nl-1) > 1e-4 {
+			return false
+		}
+	}
+	return true
+}
+
+func buildRoof(roofPoly []Vec3, roofTris []uint32, outer []Vec3, holes [][]Vec3, h Height, c color.RGBA) (Mesh, roofWalls, bool) {
+	if !finite(h.Top) || !finite(h.Eaves) || (h.HasRoofDirection && !finite(h.RoofDirection)) {
+		return Mesh{}, roofWalls{}, false
+	}
+	rise := h.Top - h.Eaves
+	if h.RoofShape == "" || h.RoofShape == RoofFlat || !finite(rise) || rise <= 1e-4 {
+		return Mesh{}, roofWalls{}, false
 	}
 	switch h.RoofShape {
 	case RoofSkillion:
-		if m, ok := extrudeSkillion(roofPoly, roof, outer, holes, h, c); ok {
-			return m
-		}
+		return roofSkillion(roofPoly, roofTris, outer, holes, h, c)
 	case RoofPyramidal:
 		if len(holes) == 0 {
-			if m, ok := extrudePyramidal(roofPoly, roof, outer, h, c); ok {
-				return m
-			}
+			return roofPyramidal(roofPoly, roofTris, outer, h, c)
 		}
 	case RoofGabled:
 		if len(holes) == 0 {
-			if m, ok := extrudeGabled(roofPoly, roof, outer, h, c); ok {
-				return m
-			}
+			return roofGabled(roofPoly, roofTris, outer, h, c)
 		}
 	case RoofHipped:
 		if len(holes) == 0 {
-			if m, ok := extrudeHipped(roofPoly, roof, outer, h, c); ok {
-				return m
+			if r, w, ok := roofHipped(roofPoly, roofTris, outer, h, c); ok {
+				return r, w, true
 			}
-			if m, ok := extrudePyramidal(roofPoly, roof, outer, h, c); ok {
-				return m
-			}
+			return roofPyramidal(roofPoly, roofTris, outer, h, c)
 		}
 	case RoofMansard:
 		if len(holes) == 0 {
-			if m, ok := extrudeMansard(roofPoly, roof, outer, h, c); ok {
-				return m
-			}
+			return roofMansard(roofPoly, roofTris, outer, h, c)
 		}
 	case RoofDome:
 		if len(holes) == 0 {
-			if m, ok := extrudeDome(roofPoly, roof, outer, h, c); ok {
-				return m
-			}
+			return roofDome(roofPoly, roofTris, outer, h, c)
 		}
 	case RoofGambrel:
 		if len(holes) == 0 {
-			if m, ok := extrudeGambrel(roofPoly, roof, outer, h, c); ok {
-				return m
+			if r, w, ok := roofGambrel(roofPoly, roofTris, outer, h, c); ok {
+				return r, w, true
 			}
-			if m, ok := extrudeGabled(roofPoly, roof, outer, h, c); ok {
-				return m
+			return roofGabled(roofPoly, roofTris, outer, h, c)
+		}
+	}
+	return Mesh{}, roofWalls{}, false
+}
+
+// buildBuildingMesh shares buildRoof with RoofMesh on Build's pre-cleaned rings,
+// attaching the floor cap and unsplit walls from h.Base so Scene meshes stay unchanged.
+func buildBuildingMesh(roofPoly []Vec3, roof []uint32, outer []Vec3, holes [][]Vec3, h Height, c color.RGBA) Mesh {
+	if m, walls, ok := buildRoof(roofPoly, roof, outer, holes, h, c); ok {
+		appendFloorCap(&m, walls.floorPoly, walls.floorTris, h.Base, c)
+		for _, ring := range walls.rings {
+			for i, a := range ring {
+				b := ring[(i+1)%len(ring)]
+				appendSlopedWallQuad(&m, a.pos, b.pos, h.Base, a.topZ, b.topZ, c)
 			}
+		}
+		if len(m.Indices) > 0 {
+			return m
 		}
 	}
 	hFlat := h
@@ -98,7 +289,7 @@ func appendFloorCap(m *Mesh, roofPoly []Vec3, roof []uint32, zBase float64, c co
 func appendSlopedWallQuad(m *Mesh, a, b Vec3, zBase, zTopA, zTopB float64, c color.RGBA) {
 	dx, dy := b.X-a.X, b.Y-a.Y
 	l := math.Hypot(dx, dy)
-	if l <= 1e-9 {
+	if !finite(l) || l <= 1e-9 {
 		return
 	}
 	hasTri1 := zTopB > zBase+1e-6
@@ -122,6 +313,49 @@ func appendSlopedWallQuad(m *Mesh, a, b Vec3, zBase, zTopA, zTopB float64, c col
 	}
 }
 
+func appendEndWall(m *Mesh, a, b Vec3, zBase, zTopA, zTopB float64, c color.RGBA) {
+	dx, dy := b.X-a.X, b.Y-a.Y
+	l := math.Hypot(dx, dy)
+	if !finite(l) || l <= 1e-9 {
+		return
+	}
+	hasTri1 := zTopB > zBase+1e-6
+	hasTri2 := zTopA > zBase+1e-6
+	if !hasTri1 && !hasTri2 {
+		return
+	}
+	normal := Vec3{X: dy / l, Y: -dx / l, Z: 0}
+	o := uint32(len(m.Vertices))
+	p0 := Vec3{X: a.X, Y: a.Y, Z: zBase}
+	p1 := Vec3{X: b.X, Y: b.Y, Z: zBase}
+	p2 := Vec3{X: b.X, Y: b.Y, Z: max(zBase, zTopB)}
+	p3 := Vec3{X: a.X, Y: a.Y, Z: max(zBase, zTopA)}
+	switch {
+	case hasTri1 && hasTri2:
+		m.Vertices = append(m.Vertices,
+			Vertex{Position: p0, Normal: normal, Color: c},
+			Vertex{Position: p1, Normal: normal, Color: c},
+			Vertex{Position: p2, Normal: normal, Color: c},
+			Vertex{Position: p3, Normal: normal, Color: c},
+		)
+		m.Indices = append(m.Indices, o, o+1, o+2, o, o+2, o+3)
+	case hasTri1:
+		m.Vertices = append(m.Vertices,
+			Vertex{Position: p0, Normal: normal, Color: c},
+			Vertex{Position: p1, Normal: normal, Color: c},
+			Vertex{Position: p2, Normal: normal, Color: c},
+		)
+		m.Indices = append(m.Indices, o, o+1, o+2)
+	default:
+		m.Vertices = append(m.Vertices,
+			Vertex{Position: p0, Normal: normal, Color: c},
+			Vertex{Position: p1, Normal: normal, Color: c},
+			Vertex{Position: p3, Normal: normal, Color: c},
+		)
+		m.Indices = append(m.Indices, o, o+1, o+2)
+	}
+}
+
 // footprintOBB computes the minimum-area oriented bounding box axes of outer:
 // along is unit vector parallel to the longer box dimension, across is perpendicular,
 // and center is the OBB center in XY.
@@ -134,7 +368,7 @@ func footprintOBB(outer []Vec3) (along, across, center Vec3) {
 		b := outer[(i+1)%len(outer)]
 		dx, dy := b.X-a.X, b.Y-a.Y
 		l := math.Hypot(dx, dy)
-		if l <= 1e-9 {
+		if !finite(l) || l <= 1e-9 {
 			continue
 		}
 		ux, uy := dx/l, dy/l
@@ -166,9 +400,9 @@ func footprintOBB(outer []Vec3) (along, across, center Vec3) {
 	return along, across, center
 }
 
-// extrudeSkillion builds a mono-pitched planar roof sloping down along
+// roofSkillion builds a mono-pitched planar roof sloping down along
 // roof:direction (azimuth clockwise from +Y North) or the shorter OBB axis.
-func extrudeSkillion(roofPoly []Vec3, roof []uint32, outer []Vec3, holes [][]Vec3, h Height, c color.RGBA) (Mesh, bool) {
+func roofSkillion(roofPoly []Vec3, roof []uint32, outer []Vec3, holes [][]Vec3, h Height, c color.RGBA) (Mesh, roofWalls, bool) {
 	var downX, downY float64
 	if h.HasRoofDirection {
 		rad := h.RoofDirection * math.Pi / 180.0
@@ -190,13 +424,16 @@ func extrudeSkillion(roofPoly []Vec3, roof []uint32, outer []Vec3, holes [][]Vec
 	}
 	span := sMax - sMin
 	if !finite(span) || span <= 1e-4 {
-		return Mesh{}, false
+		return Mesh{}, roofWalls{}, false
 	}
 
 	rise := h.Top - h.Eaves
 	slope := rise / span
 	nx, ny, nz := slope*downX, slope*downY, 1.0
 	invN := 1.0 / math.Sqrt(nx*nx+ny*ny+nz*nz)
+	if !finite(invN) {
+		return Mesh{}, roofWalls{}, false
+	}
 	roofNormal := Vec3{X: nx * invN, Y: ny * invN, Z: nz * invN}
 
 	zAt := func(p Vec3) float64 {
@@ -213,19 +450,23 @@ func extrudeSkillion(roofPoly []Vec3, roof []uint32, outer []Vec3, holes [][]Vec
 		})
 	}
 	m.Indices = append(m.Indices, roof...)
-	appendFloorCap(&m, roofPoly, roof, h.Base, c)
+	if len(m.Indices) == 0 {
+		return Mesh{}, roofWalls{}, false
+	}
 
-	addWalls := func(ring []Vec3) {
-		for i, a := range ring {
-			b := ring[(i+1)%len(ring)]
-			appendSlopedWallQuad(&m, a, b, h.Base, zAt(a), zAt(b), c)
+	addRing := func(ring []Vec3) []roofWallVert {
+		out := make([]roofWallVert, len(ring))
+		for i, p := range ring {
+			out[i] = roofWallVert{pos: p, topZ: zAt(p)}
 		}
+		return out
 	}
-	addWalls(outer)
+	rings := make([][]roofWallVert, 0, 1+len(holes))
+	rings = append(rings, addRing(outer))
 	for _, hole := range holes {
-		addWalls(hole)
+		rings = append(rings, addRing(hole))
 	}
-	return m, len(m.Indices) > 0
+	return m, roofWalls{floorPoly: roofPoly, floorTris: roof, rings: rings}, true
 }
 
 func areaCentroid(ring []Vec3) (Vec3, bool) {
@@ -237,7 +478,7 @@ func areaCentroid(ring []Vec3) (Vec3, bool) {
 		cx += (a.X + b.X) * cr
 		cy += (a.Y + b.Y) * cr
 	}
-	if math.Abs(area2) <= 1e-6 {
+	if !finite(area2) || !finite(cx) || !finite(cy) || math.Abs(area2) <= 1e-6 {
 		return Vec3{}, false
 	}
 	inv := 1.0 / (3.0 * area2)
@@ -245,6 +486,9 @@ func areaCentroid(ring []Vec3) (Vec3, bool) {
 }
 
 func isStarKernel(outer []Vec3, apex Vec3) bool {
+	if !finite(apex.X) || !finite(apex.Y) {
+		return false
+	}
 	for i, a := range outer {
 		b := outer[(i+1)%len(outer)]
 		if cross(a, b, apex) <= 1e-5 {
@@ -254,14 +498,14 @@ func isStarKernel(outer []Vec3, apex Vec3) bool {
 	return true
 }
 
-// extrudePyramidal builds a faceted pyramid meeting at an interior apex at h.Top
+// roofPyramidal builds a faceted pyramid meeting at an interior apex at h.Top
 // with perimeter eaves at h.Eaves.
-func extrudePyramidal(roofPoly []Vec3, roof []uint32, outer []Vec3, h Height, c color.RGBA) (Mesh, bool) {
+func roofPyramidal(roofPoly []Vec3, roof []uint32, outer []Vec3, h Height, c color.RGBA) (Mesh, roofWalls, bool) {
 	apex, ok := areaCentroid(outer)
 	if !ok || !isStarKernel(outer, apex) {
 		_, _, obbCenter := footprintOBB(outer)
 		if !isStarKernel(outer, obbCenter) {
-			return Mesh{}, false
+			return Mesh{}, roofWalls{}, false
 		}
 		apex = obbCenter
 	}
@@ -276,8 +520,8 @@ func extrudePyramidal(roofPoly []Vec3, roof []uint32, outer []Vec3, h Height, c 
 		wx, wy, wz := apexPos.X-va.X, apexPos.Y-va.Y, apexPos.Z-va.Z
 		nx, ny, nz := uy*wz, -ux*wz, ux*wy-uy*wx
 		normLen := math.Sqrt(nx*nx + ny*ny + nz*nz)
-		if normLen <= 1e-9 || nz <= 0 {
-			return Mesh{}, false
+		if !finite(normLen) || normLen <= 1e-9 || nz <= 0 {
+			return Mesh{}, roofWalls{}, false
 		}
 		faceNormal := Vec3{X: nx / normLen, Y: ny / normLen, Z: nz / normLen}
 		o := uint32(len(m.Vertices))
@@ -288,18 +532,19 @@ func extrudePyramidal(roofPoly []Vec3, roof []uint32, outer []Vec3, h Height, c 
 		)
 		m.Indices = append(m.Indices, o, o+1, o+2)
 	}
-
-	appendFloorCap(&m, roofPoly, roof, h.Base, c)
-	for i, a := range outer {
-		b := outer[(i+1)%len(outer)]
-		appendSlopedWallQuad(&m, a, b, h.Base, h.Eaves, h.Eaves, c)
+	if len(m.Indices) == 0 {
+		return Mesh{}, roofWalls{}, false
 	}
-	return m, len(m.Indices) > 0
+	return m, roofWalls{
+		floorPoly: roofPoly,
+		floorTris: roof,
+		rings:     [][]roofWallVert{uniformWallRing(outer, h.Eaves)},
+	}, true
 }
 
-// extrudeGabled splits outer along its central ridge chord into two symmetric
-// roof slopes and extrudes watertight eaves and 5-sided gable end-walls.
-func extrudeGabled(roofPoly []Vec3, roof []uint32, outer []Vec3, h Height, c color.RGBA) (Mesh, bool) {
+// roofGabled splits outer along its central ridge chord into two symmetric
+// roof slopes with perimeter eaves and gable end-walls.
+func roofGabled(roofPoly []Vec3, roof []uint32, outer []Vec3, h Height, c color.RGBA) (Mesh, roofWalls, bool) {
 	along, across, center := footprintOBB(outer)
 	var slopeAxis Vec3
 	switch {
@@ -334,8 +579,8 @@ func extrudeGabled(roofPoly []Vec3, roof []uint32, outer []Vec3, h Height, c col
 	for _, p := range outer {
 		maxAbsV = max(maxAbsV, math.Abs(signedV(p)))
 	}
-	if maxAbsV <= 1e-4 {
-		return Mesh{}, false
+	if !finite(maxAbsV) || maxAbsV <= 1e-4 {
+		return Mesh{}, roofWalls{}, false
 	}
 
 	type splitVert struct {
@@ -361,21 +606,21 @@ func extrudeGabled(roofPoly []Vec3, roof []uint32, outer []Vec3, h Height, c col
 		}
 	}
 	if len(zeroIdx) != 2 {
-		return Mesh{}, false
+		return Mesh{}, roofWalls{}, false
 	}
 	i0, i1 := zeroIdx[0], zeroIdx[1]
 	if sameXY(sub[i0].pos, sub[i1].pos) {
-		return Mesh{}, false
+		return Mesh{}, roofWalls{}, false
 	}
 	midChord := Vec3{X: 0.5 * (sub[i0].pos.X + sub[i1].pos.X), Y: 0.5 * (sub[i0].pos.Y + sub[i1].pos.Y)}
 	if !strictlyContains(outer, midChord) {
-		return Mesh{}, false
+		return Mesh{}, roofWalls{}, false
 	}
 
 	rawA := sub[i0 : i1+1]
 	rawB := append(slices.Clone(sub[i1:]), sub[:i0+1]...)
 	if len(rawA) < 3 || len(rawB) < 3 || len(rawA) > 512 || len(rawB) > 512 {
-		return Mesh{}, false
+		return Mesh{}, roofWalls{}, false
 	}
 
 	signOf := func(verts []splitVert) int {
@@ -397,7 +642,7 @@ func extrudeGabled(roofPoly []Vec3, roof []uint32, outer []Vec3, h Height, c col
 	}
 	signA, signB := signOf(rawA), signOf(rawB)
 	if signA == 0 || signB == 0 || signA == signB {
-		return Mesh{}, false
+		return Mesh{}, roofWalls{}, false
 	}
 
 	toRing := func(verts []splitVert) []Vec3 {
@@ -414,29 +659,40 @@ func extrudeGabled(roofPoly []Vec3, roof []uint32, outer []Vec3, h Height, c col
 	}
 	ringA, ringB := toRing(rawA), toRing(rawB)
 	if len(ringA) < 3 || len(ringB) < 3 {
-		return Mesh{}, false
+		return Mesh{}, roofWalls{}, false
 	}
 	triA, errA := triangulate(ringA)
 	triB, errB := triangulate(ringB)
 	if errA != nil || errB != nil {
-		return Mesh{}, false
+		return Mesh{}, roofWalls{}, false
 	}
 
 	rise := h.Top - h.Eaves
 	slope := rise / maxAbsV
+	if !finite(slope) {
+		return Mesh{}, roofWalls{}, false
+	}
 	zAt := func(p Vec3) float64 {
 		t := min(1, math.Abs(signedV(p))/maxAbsV)
 		return h.Top - rise*t
 	}
-	slopeNormal := func(sign float64) Vec3 {
+	slopeNormal := func(sign float64) (Vec3, bool) {
 		nx, ny, nz := sign*slope*slopeAxis.X, sign*slope*slopeAxis.Y, 1.0
 		inv := 1.0 / math.Sqrt(nx*nx+ny*ny+nz*nz)
-		return Vec3{X: nx * inv, Y: ny * inv, Z: nz * inv}
+		if !finite(inv) {
+			return Vec3{}, false
+		}
+		return Vec3{X: nx * inv, Y: ny * inv, Z: nz * inv}, true
+	}
+
+	nA, okA := slopeNormal(float64(signA))
+	nB, okB := slopeNormal(float64(signB))
+	if !okA || !okB {
+		return Mesh{}, roofWalls{}, false
 	}
 
 	var m Mesh
-	addSlope := func(ring []Vec3, tris []uint32, sign float64) {
-		n := slopeNormal(sign)
+	addSlope := func(ring []Vec3, tris []uint32, n Vec3) {
 		off := uint32(len(m.Vertices))
 		for _, p := range ring {
 			m.Vertices = append(m.Vertices, Vertex{
@@ -449,20 +705,26 @@ func extrudeGabled(roofPoly []Vec3, roof []uint32, outer []Vec3, h Height, c col
 			m.Indices = append(m.Indices, off+idx)
 		}
 	}
-	addSlope(ringA, triA, float64(signA))
-	addSlope(ringB, triB, float64(signB))
+	addSlope(ringA, triA, nA)
+	addSlope(ringB, triB, nB)
+	if len(m.Indices) == 0 {
+		return Mesh{}, roofWalls{}, false
+	}
 
+	floorPoly, floorTris := roofPoly, roof
 	subRing := toRing(sub)
 	if subTris, err := triangulate(subRing); err == nil {
-		appendFloorCap(&m, subRing, subTris, h.Base, c)
-	} else {
-		appendFloorCap(&m, roofPoly, roof, h.Base, c)
+		floorPoly, floorTris = subRing, subTris
 	}
+	wallRing := make([]roofWallVert, len(sub))
 	for i, sv := range sub {
-		next := sub[(i+1)%len(sub)]
-		appendSlopedWallQuad(&m, sv.pos, next.pos, h.Base, zAt(sv.pos), zAt(next.pos), c)
+		wallRing[i] = roofWallVert{pos: sv.pos, topZ: zAt(sv.pos)}
 	}
-	return m, len(m.Indices) > 0
+	return m, roofWalls{
+		floorPoly: floorPoly,
+		floorTris: floorTris,
+		rings:     [][]roofWallVert{wallRing},
+	}, true
 }
 
 func starKernelCenter(outer []Vec3) (Vec3, bool) {
@@ -494,7 +756,7 @@ func appendFrustumBand(m *Mesh, outer []Vec3, center Vec3, r0, z0, r1, z1 float6
 		wx, wy, wz := v3.X-v0.X, v3.Y-v0.Y, v3.Z-v0.Z
 		nx, ny, nz := uy*wz-uz*wy, uz*wx-ux*wz, ux*wy-uy*wx
 		normLen := math.Sqrt(nx*nx + ny*ny + nz*nz)
-		if normLen <= 1e-9 || nz <= 0 {
+		if !finite(normLen) || normLen <= 1e-9 || nz <= 0 {
 			return false
 		}
 		n := Vec3{X: nx / normLen, Y: ny / normLen, Z: nz / normLen}
@@ -510,17 +772,17 @@ func appendFrustumBand(m *Mesh, outer []Vec3, center Vec3, r0, z0, r1, z1 float6
 	return true
 }
 
-// extrudeMansard builds a steep 4-/N-sided curb frustum from h.Eaves up to a
+// roofMansard builds a steep 4-/N-sided curb frustum from h.Eaves up to a
 // homothetic flat upper deck (scale 0.68) at h.Top.
-func extrudeMansard(roofPoly []Vec3, roof []uint32, outer []Vec3, h Height, c color.RGBA) (Mesh, bool) {
+func roofMansard(roofPoly []Vec3, roof []uint32, outer []Vec3, h Height, c color.RGBA) (Mesh, roofWalls, bool) {
 	center, ok := starKernelCenter(outer)
 	if !ok {
-		return Mesh{}, false
+		return Mesh{}, roofWalls{}, false
 	}
 	const deckScale = 0.68
 	var m Mesh
 	if !appendFrustumBand(&m, outer, center, 1.0, h.Eaves, deckScale, h.Top, c) {
-		return Mesh{}, false
+		return Mesh{}, roofWalls{}, false
 	}
 	topOff := uint32(len(m.Vertices))
 	up := Vec3{Z: 1}
@@ -538,19 +800,21 @@ func extrudeMansard(roofPoly []Vec3, roof []uint32, outer []Vec3, h Height, c co
 	for _, idx := range roof {
 		m.Indices = append(m.Indices, topOff+idx)
 	}
-	appendFloorCap(&m, roofPoly, roof, h.Base, c)
-	for i, a := range outer {
-		b := outer[(i+1)%len(outer)]
-		appendSlopedWallQuad(&m, a, b, h.Base, h.Eaves, h.Eaves, c)
+	if len(m.Indices) == 0 {
+		return Mesh{}, roofWalls{}, false
 	}
-	return m, len(m.Indices) > 0
+	return m, roofWalls{
+		floorPoly: roofPoly,
+		floorTris: roof,
+		rings:     [][]roofWallVert{uniformWallRing(outer, h.Eaves)},
+	}, true
 }
 
-// extrudeDome builds a 4-tier quarter-circle cupola frustum stack crowned at h.Top.
-func extrudeDome(roofPoly []Vec3, roof []uint32, outer []Vec3, h Height, c color.RGBA) (Mesh, bool) {
+// roofDome builds a 4-tier quarter-circle cupola frustum stack crowned at h.Top.
+func roofDome(roofPoly []Vec3, roof []uint32, outer []Vec3, h Height, c color.RGBA) (Mesh, roofWalls, bool) {
 	center, ok := starKernelCenter(outer)
 	if !ok {
-		return Mesh{}, false
+		return Mesh{}, roofWalls{}, false
 	}
 	const tiers = 4
 	rise := h.Top - h.Eaves
@@ -561,7 +825,7 @@ func extrudeDome(roofPoly []Vec3, roof []uint32, outer []Vec3, h Height, c color
 		r0, z0 := math.Cos(t0), h.Eaves+math.Sin(t0)*rise
 		r1, z1 := math.Cos(t1), h.Eaves+math.Sin(t1)*rise
 		if !appendFrustumBand(&m, outer, center, r0, z0, r1, z1, c) {
-			return Mesh{}, false
+			return Mesh{}, roofWalls{}, false
 		}
 	}
 	// Top polar cap from ring (tiers-1) to apex.
@@ -576,8 +840,8 @@ func extrudeDome(roofPoly []Vec3, roof []uint32, outer []Vec3, h Height, c color
 		wx, wy, wz := apexPos.X-va.X, apexPos.Y-va.Y, apexPos.Z-va.Z
 		nx, ny, nz := uy*wz-uz*wy, uz*wx-ux*wz, ux*wy-uy*wx
 		normLen := math.Sqrt(nx*nx + ny*ny + nz*nz)
-		if normLen <= 1e-9 || nz <= 0 {
-			return Mesh{}, false
+		if !finite(normLen) || normLen <= 1e-9 || nz <= 0 {
+			return Mesh{}, roofWalls{}, false
 		}
 		fn := Vec3{X: nx / normLen, Y: ny / normLen, Z: nz / normLen}
 		o := uint32(len(m.Vertices))
@@ -588,17 +852,19 @@ func extrudeDome(roofPoly []Vec3, roof []uint32, outer []Vec3, h Height, c color
 		)
 		m.Indices = append(m.Indices, o, o+1, o+2)
 	}
-	appendFloorCap(&m, roofPoly, roof, h.Base, c)
-	for i, a := range outer {
-		b := outer[(i+1)%len(outer)]
-		appendSlopedWallQuad(&m, a, b, h.Base, h.Eaves, h.Eaves, c)
+	if len(m.Indices) == 0 {
+		return Mesh{}, roofWalls{}, false
 	}
-	return m, len(m.Indices) > 0
+	return m, roofWalls{
+		floorPoly: roofPoly,
+		floorTris: roof,
+		rings:     [][]roofWallVert{uniformWallRing(outer, h.Eaves)},
+	}, true
 }
 
-// extrudeHipped builds a 4-slope hipped roof meeting along an inset central
+// roofHipped builds a 4-slope hipped roof meeting along an inset central
 // ridge segment R- <-> R+ at h.Top, with all perimeter eaves at h.Eaves.
-func extrudeHipped(roofPoly []Vec3, roof []uint32, outer []Vec3, h Height, c color.RGBA) (Mesh, bool) {
+func roofHipped(roofPoly []Vec3, roof []uint32, outer []Vec3, h Height, c color.RGBA) (Mesh, roofWalls, bool) {
 	along, across, center := footprintOBB(outer)
 	if h.HasRoofDirection {
 		rad := h.RoofDirection * math.Pi / 180.0
@@ -617,18 +883,27 @@ func extrudeHipped(roofPoly []Vec3, roof []uint32, outer []Vec3, h Height, c col
 		vMin, vMax = min(vMin, v), max(vMax, v)
 	}
 	spanU, spanV := uMax-uMin, vMax-vMin
+	if !finite(spanU) || !finite(spanV) {
+		return Mesh{}, roofWalls{}, false
+	}
 	cu, cv := 0.5*(uMin+uMax), 0.5*(vMin+vMax)
 	center = Vec3{X: cu*along.X + cv*across.X, Y: cu*along.Y + cv*across.Y}
+	if !finite(center.X) || !finite(center.Y) {
+		return Mesh{}, roofWalls{}, false
+	}
 
 	halfRidge := min(0.38*spanU, 0.5*(spanU-spanV))
+	if !finite(halfRidge) {
+		return Mesh{}, roofWalls{}, false
+	}
 	if halfRidge <= 0.25 {
-		return extrudePyramidal(roofPoly, roof, outer, h, c)
+		return roofPyramidal(roofPoly, roof, outer, h, c)
 	}
 
 	rNeg := Vec3{X: center.X - halfRidge*along.X, Y: center.Y - halfRidge*along.Y, Z: h.Top}
 	rPos := Vec3{X: center.X + halfRidge*along.X, Y: center.Y + halfRidge*along.Y, Z: h.Top}
 	if !strictlyContains(outer, rNeg) || !strictlyContains(outer, rPos) {
-		return Mesh{}, false
+		return Mesh{}, roofWalls{}, false
 	}
 
 	signedU := func(p Vec3) float64 {
@@ -662,11 +937,11 @@ func extrudeHipped(roofPoly []Vec3, roof []uint32, outer []Vec3, h Height, c col
 		}
 	}
 	if len(zeroIdx) != 2 {
-		return Mesh{}, false
+		return Mesh{}, roofWalls{}, false
 	}
 	i0, i1 := zeroIdx[0], zeroIdx[1]
 	if sameXY(sub[i0].pos, sub[i1].pos) {
-		return Mesh{}, false
+		return Mesh{}, roofWalls{}, false
 	}
 
 	var m Mesh
@@ -675,7 +950,7 @@ func extrudeHipped(roofPoly []Vec3, roof []uint32, outer []Vec3, h Height, c col
 		wx, wy, wz := pc.X-pa.X, pc.Y-pa.Y, pc.Z-pa.Z
 		nx, ny, nz := uy*wz-uz*wy, uz*wx-ux*wz, ux*wy-uy*wx
 		normLen := math.Sqrt(nx*nx + ny*ny + nz*nz)
-		if normLen <= 1e-8 || nz <= 1e-6 {
+		if !finite(normLen) || normLen <= 1e-8 || nz <= 1e-6 {
 			return false
 		}
 		fn := Vec3{X: nx / normLen, Y: ny / normLen, Z: nz / normLen}
@@ -718,7 +993,7 @@ func extrudeHipped(roofPoly []Vec3, roof []uint32, outer []Vec3, h Height, c col
 	apexA, okA := apexFor(chainA)
 	apexB, okB := apexFor(chainB)
 	if !okA || !okB || apexA == apexB {
-		return Mesh{}, false
+		return Mesh{}, roofWalls{}, false
 	}
 
 	for k := 0; k+1 < len(chainA); k++ {
@@ -728,7 +1003,7 @@ func extrudeHipped(roofPoly []Vec3, roof []uint32, outer []Vec3, h Height, c col
 			continue
 		}
 		if !emitTri(pa, pb, apexA) {
-			return Mesh{}, false
+			return Mesh{}, roofWalls{}, false
 		}
 	}
 	for k := 0; k+1 < len(chainB); k++ {
@@ -738,7 +1013,7 @@ func extrudeHipped(roofPoly []Vec3, roof []uint32, outer []Vec3, h Height, c col
 			continue
 		}
 		if !emitTri(pa, pb, apexB) {
-			return Mesh{}, false
+			return Mesh{}, roofWalls{}, false
 		}
 	}
 
@@ -748,7 +1023,7 @@ func extrudeHipped(roofPoly []Vec3, roof []uint32, outer []Vec3, h Height, c col
 	m0 := Vec3{X: sub[i0].pos.X, Y: sub[i0].pos.Y, Z: h.Eaves}
 	m1 := Vec3{X: sub[i1].pos.X, Y: sub[i1].pos.Y, Z: h.Eaves}
 	if !emitTri(m0, apexA, apexB) || !emitTri(m1, apexB, apexA) {
-		return Mesh{}, false
+		return Mesh{}, roofWalls{}, false
 	}
 
 	subRing := make([]Vec3, 0, len(sub))
@@ -761,15 +1036,14 @@ func extrudeHipped(roofPoly []Vec3, roof []uint32, outer []Vec3, h Height, c col
 		subRing = subRing[:len(subRing)-1]
 	}
 	subTris, err := triangulate(subRing)
-	if err != nil {
-		return Mesh{}, false
+	if err != nil || len(m.Indices) == 0 {
+		return Mesh{}, roofWalls{}, false
 	}
-	appendFloorCap(&m, subRing, subTris, h.Base, c)
-	for i, a := range subRing {
-		b := subRing[(i+1)%len(subRing)]
-		appendSlopedWallQuad(&m, a, b, h.Base, h.Eaves, h.Eaves, c)
-	}
-	return m, len(m.Indices) > 0
+	return m, roofWalls{
+		floorPoly: subRing,
+		floorTris: subTris,
+		rings:     [][]roofWallVert{uniformWallRing(subRing, h.Eaves)},
+	}, true
 }
 
 func isConvexRing(ring []Vec3) bool {
@@ -822,12 +1096,14 @@ func clipConvexStrip(poly []Vec3, evalV func(Vec3) float64, vLo, vHi float64) []
 	return clipHalf(res, func(v float64) bool { return v <= vHi+1e-7 }, vHi)
 }
 
-// extrudeGambrel builds a dual-pitch Dutch barn/curb roof on convex footprints
+// roofGambrel builds a dual-pitch Dutch barn/curb roof on convex footprints
 // with steep lower slopes up to +/-0.55*W at 68% rise and gentler upper slopes
-// meeting at the central ridge at h.Top, plus watertight 7-sided gable walls.
-func extrudeGambrel(roofPoly []Vec3, roof []uint32, outer []Vec3, h Height, c color.RGBA) (Mesh, bool) {
+// meeting at the central ridge at h.Top, plus 7-sided gable walls.
+func roofGambrel(roofPoly []Vec3, roof []uint32, outer []Vec3, h Height, c color.RGBA) (Mesh, roofWalls, bool) {
+	_ = roofPoly
+	_ = roof
 	if !isConvexRing(outer) {
-		return Mesh{}, false
+		return Mesh{}, roofWalls{}, false
 	}
 	along, across, center := footprintOBB(outer)
 	slopeAxis := across
@@ -849,8 +1125,8 @@ func extrudeGambrel(roofPoly []Vec3, roof []uint32, outer []Vec3, h Height, c co
 	center.X += (midV - curV) * slopeAxis.X
 	center.Y += (midV - curV) * slopeAxis.Y
 	halfW := 0.5 * (vMax - vMin)
-	if halfW <= 0.25 {
-		return Mesh{}, false
+	if !finite(halfW) || halfW <= 0.25 {
+		return Mesh{}, roofWalls{}, false
 	}
 
 	const kneeFrac = 0.55
@@ -912,14 +1188,17 @@ func extrudeGambrel(roofPoly []Vec3, roof []uint32, outer []Vec3, h Height, c co
 	for _, st := range strips {
 		poly := clipConvexStrip(sub, evalV, st.vLo, st.vHi)
 		if len(poly) < 3 {
-			return Mesh{}, false
+			return Mesh{}, roofWalls{}, false
 		}
 		tris, err := triangulate(poly)
 		if err != nil {
-			return Mesh{}, false
+			return Mesh{}, roofWalls{}, false
 		}
 		nx, ny, nz := -st.dzdv*slopeAxis.X, -st.dzdv*slopeAxis.Y, 1.0
 		inv := 1.0 / math.Sqrt(nx*nx+ny*ny+nz*nz)
+		if !finite(inv) {
+			return Mesh{}, roofWalls{}, false
+		}
 		n := Vec3{X: nx * inv, Y: ny * inv, Z: nz * inv}
 		off := uint32(len(m.Vertices))
 		for _, p := range poly {
@@ -935,13 +1214,16 @@ func extrudeGambrel(roofPoly []Vec3, roof []uint32, outer []Vec3, h Height, c co
 	}
 
 	subTris, err := triangulate(sub)
-	if err != nil {
-		return Mesh{}, false
+	if err != nil || len(m.Indices) == 0 {
+		return Mesh{}, roofWalls{}, false
 	}
-	appendFloorCap(&m, sub, subTris, h.Base, c)
-	for i, a := range sub {
-		b := sub[(i+1)%len(sub)]
-		appendSlopedWallQuad(&m, a, b, h.Base, zAt(a), zAt(b), c)
+	wallRing := make([]roofWallVert, len(sub))
+	for i, p := range sub {
+		wallRing[i] = roofWallVert{pos: p, topZ: zAt(p)}
 	}
-	return m, len(m.Indices) > 0
+	return m, roofWalls{
+		floorPoly: sub,
+		floorTris: subTris,
+		rings:     [][]roofWallVert{wallRing},
+	}, true
 }
