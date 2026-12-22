@@ -42,6 +42,12 @@
   `CellSources`, and `Manifest.Credit` with `ManifestCredit`.
   `Manifest.Attribution` is now omitted from the JSON when empty.
 
+### Dependencies
+
+- The library uses `ntpicture` v0.3.2 and Bubble Tea v2.4.1 (still requiring
+  Go 1.26.8). The examples use `nt3d` v0.16.2, `ntpicture` v0.3.2 and `wgpu`
+  v0.35.15.
+
 ## v0.8.0 (2026-12-16)
 
 Click a building to see what it is. World building datasets now carry the
