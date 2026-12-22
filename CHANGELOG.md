@@ -1,6 +1,10 @@
 # `ntmaps` CHANGELOG
 
-## Unreleased
+## v0.9.0 (2026-12-22)
+
+World building tiles now credit exactly the sources of the buildings they
+carry, and `city` exports its roof builder (`RoofMesh`, `ParseRoofShape`,
+`ParseRoofDirection`) split from the walls below.
 
 ### Upgrading from v0.8.0
 
