@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -229,7 +230,39 @@ func (syntheticTiles3DOrtho) Tile(_ context.Context, id tile.ID) (image.Image, e
 	return img, nil
 }
 
+func TestGroundStylesOfferCartoOnlyWithAKey(t *testing.T) {
+	names := func() (all []string) {
+		for _, s := range tiles3d.Styles() {
+			all = append(all, s.Name)
+		}
+		return all
+	}
+	t.Setenv("CARTO_API_KEY", "")
+	if got, want := strings.Join(names(), ","), "OSM,Topo,Satellite,USGS WMTS"; got != want {
+		t.Errorf("styles without a key = %s, want %s", got, want)
+	}
+	for _, style := range []string{"light", "dark"} {
+		_, _, _, _, cleanup, err := tiles3d.OpenGroundSource(style, "", "", "", "")
+		cleanup()
+		if !errors.Is(err, tile.ErrKeyRequired) || !strings.Contains(err.Error(), "CARTO_API_KEY") {
+			t.Errorf("-ground %s without a key: %v, want ErrKeyRequired naming CARTO_API_KEY", style, err)
+		}
+	}
+	t.Setenv("CARTO_API_KEY", "k")
+	if got, want := strings.Join(names(), ","), "OSM,Light,Dark,Topo,Satellite,USGS WMTS"; got != want {
+		t.Errorf("styles with a key = %s, want %s", got, want)
+	}
+	for _, style := range []string{"osm", "light", "dark", "topo", "satellite", "usgs"} {
+		_, label, _, idx, cleanup, err := tiles3d.OpenGroundSource(style, "", "", "", "")
+		cleanup()
+		if err != nil || !strings.HasPrefix(strings.ToLower(label), style) || tiles3d.Styles()[idx].Name != label {
+			t.Errorf("-ground %s opened %q at %d: %v", style, label, idx, err)
+		}
+	}
+}
+
 func TestTiles3DViewGroundDrapeTerrainAndSourceValidation(t *testing.T) {
+	t.Setenv("CARTO_API_KEY", "k")
 	for _, style := range []string{"", "slate", "osm", "light", "dark", "topo", "satellite", "usgs"} {
 		_, _, show, _, cleanup, err := tiles3d.OpenGroundSource(style, "", "", "", "")
 		if err != nil || !show {

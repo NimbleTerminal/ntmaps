@@ -1,6 +1,7 @@
 package demorun
 
 import (
+	"fmt"
 	"net/url"
 	"os"
 	"runtime"
@@ -19,6 +20,37 @@ const UserAgent = "ntmaps-examples/0.9.0 (+https://github.com/NimbleTerminal/ntm
 // Keep map prefetch disabled with this provider.
 func OpenStreetMap() tile.Provider {
 	p := tile.OpenStreetMap()
+	p.UserAgent = UserAgent
+	return p
+}
+
+// CartoKey reads the optional API key for CARTO's Light and Dark styles. As
+// with GeoToken, browser builds have none.
+func CartoKey() string {
+	if runtime.GOOS == "js" {
+		return ""
+	}
+	return strings.TrimSpace(os.Getenv("CARTO_API_KEY"))
+}
+
+// CheckCartoKey says how to give the examples a key when CartoKey has none.
+func CheckCartoKey() error {
+	if CartoKey() != "" {
+		return nil
+	}
+	return fmt.Errorf("%w: get one at https://carto.com/basemaps/apikey and set CARTO_API_KEY", tile.ErrKeyRequired)
+}
+
+// CartoLight is CARTO's light style, with the key from CartoKey.
+func CartoLight() tile.Provider {
+	p := tile.CartoLight(CartoKey())
+	p.UserAgent = UserAgent
+	return p
+}
+
+// CartoDark is CARTO's dark style, with the key from CartoKey.
+func CartoDark() tile.Provider {
+	p := tile.CartoDark(CartoKey())
 	p.UserAgent = UserAgent
 	return p
 }

@@ -11,16 +11,27 @@ weight: 40
 
 ## Built-in sources
 
-The `nimbleterminal.dev/ntmaps/tile` package has these, none needing a key:
+The `nimbleterminal.dev/ntmaps/tile` package has these:
 
 | Base maps | Overlays | Elevation |
 | --- | --- | --- |
 | `tile.OpenStreetMap()` | `tile.OpenSeaMap()` | `tile.Terrarium()` |
-| `tile.Wikimedia()` | `tile.OpenRailwayMap()` | |
-| `tile.OpenTopoMap()` | | |
-| `tile.CartoLight()` | | |
-| `tile.CartoDark()` | | |
+| `tile.OpenTopoMap()` | `tile.OpenRailwayMap()` | |
 | `tile.ArcGISWorldImagery()` | | |
+| `tile.CartoLight(apiKey)`, needs a key | | |
+| `tile.CartoDark(apiKey)`, needs a key | | |
+| `tile.Wikimedia()`, for Wikimedia and affiliated sites only | | |
+
+### CARTO's light and dark styles
+
+CARTO's raster tiles have needed an API key since September 2026. [Get one from CARTO](https://carto.com/basemaps/apikey), which also gives the limits and terms of its free use, and pass it in:
+
+```go
+key := os.Getenv("CARTO_API_KEY")
+mv.SetTileSource(tile.CartoLight(key))
+```
+
+Asked without a key, CARTO still answers with success, but every tile is blank and stamped "API KEY REQUIRED". ntmaps does not fetch those: with an empty key every fetch returns `tile.ErrKeyRequired`, and the map shows that message. CARTO stamps tiles for a wrong key too, and ntmaps cannot tell those from a map, so look at the picture once after setting a key.
 
 ## Any XYZ server
 

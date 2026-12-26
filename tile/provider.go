@@ -37,6 +37,10 @@ var ErrNotFound = errors.New("tile: not found")
 // tiles at all, such as a Provider with an empty URL.
 var ErrNoSource = errors.New("tile: source has no tiles")
 
+// ErrKeyRequired is returned when fetching through a built-in source that
+// needs an API key and was given none.
+var ErrKeyRequired = errors.New("tile: source needs an API key")
+
 // Info describes a Source: how to credit it, how big its tiles are, how
 // far it zooms, and what to paint where a tile is missing.
 type Info struct {
@@ -185,6 +189,9 @@ type Provider struct {
 	// Empty means DefaultUserAgent. Browsers set their own, so it is not
 	// sent under GOOS=js.
 	UserAgent string
+
+	unusable   error // returned by every fetch, such as for a missing key
+	keyInQuery bool  // URL's query holds an API key: keep it out of errors
 }
 
 var defaultClient = &http.Client{Timeout: defaultTimeout}
@@ -252,6 +259,9 @@ func (p Provider) TileDataMeta(ctx context.Context, id ID, validators Validators
 	if !p.Valid() {
 		return result, ErrNoSource
 	}
+	if p.unusable != nil {
+		return result, p.unusable
+	}
 	tileURL := p.TileURL(id.Z, id.X, id.Y)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, tileURL, nil)
 	if err != nil {
@@ -269,7 +279,8 @@ func (p Provider) TileDataMeta(ctx context.Context, id ID, validators Validators
 		client = defaultClient
 	}
 	var resp *http.Response
-	if p.Token != "" {
+	if p.Token != "" || p.keyInQuery {
+		// Keeps the credential on its origin and the URL out of errors.
 		resp, err = geohttp.Do(client, req, p.Token)
 	} else {
 		resp, err = client.Do(req)
@@ -286,10 +297,7 @@ func (p Provider) TileDataMeta(ctx context.Context, id ID, validators Validators
 	case resp.StatusCode == http.StatusNotFound:
 		return result, ErrNotFound
 	case resp.StatusCode != http.StatusOK:
-		shown := tileURL
-		if p.Token != "" {
-			shown = "[redacted]"
-		}
+		shown := p.shownURL(tileURL)
 		return result, &HTTPError{StatusCode: resp.StatusCode, URL: shown}
 	}
 	result.Data, err = io.ReadAll(io.LimitReader(resp.Body, maxTileBytes+1))
@@ -297,13 +305,20 @@ func (p Provider) TileDataMeta(ctx context.Context, id ID, validators Validators
 		return TileResponse{}, fmt.Errorf("tile: response exceeds %d bytes", maxTileBytes)
 	}
 	if err != nil {
-		shown := req.URL.String()
-		if p.Token != "" {
-			shown = "[redacted]"
-		}
-		return result, &url.Error{Op: "read", URL: shown, Err: err}
+		return result, &url.Error{Op: "read", URL: p.shownURL(req.URL.String()), Err: err}
 	}
 	return result, nil
+}
+
+// shownURL is a tile's URL as errors may show it.
+func (p Provider) shownURL(tileURL string) string {
+	switch {
+	case p.Token != "":
+		return "[redacted]"
+	case p.keyInQuery:
+		tileURL, _, _ = strings.Cut(tileURL, "?")
+	}
+	return tileURL
 }
 
 // Tile implements Source.
@@ -355,22 +370,38 @@ func OpenTopoMap() Provider {
 	}
 }
 
-func carto(name, style string) Provider {
-	return Provider{
+// errCartoKey says where to get the key CARTO's raster basemaps need.
+var errCartoKey = fmt.Errorf("%w: see https://carto.com/basemaps/apikey", ErrKeyRequired)
+
+// carto names its sources by style name. Up to v0.9.0 they were carto-light
+// and carto-dark, and disk caches may still hold stamped tiles under those.
+func carto(name, style, apiKey string) Provider {
+	p := Provider{
 		Name:        "carto-" + name,
-		URL:         "https://cartodb-basemaps-{s}.global.ssl.fastly.net/" + style + "/{z}/{x}/{y}.png",
+		URL:         "https://{s}.basemaps.cartocdn.com/" + style + "/{z}/{x}/{y}.png",
 		Shards:      []string{"a", "b", "c", "d"},
-		Attribution: "Map (c) Carto [CC BY 3.0] Data (c) OSM and contributors, ODbL.",
+		Attribution: "(c) OpenStreetMap contributors, (c) CARTO",
 		MaxZoom:     19,
 	}
+	if apiKey = strings.TrimSpace(apiKey); apiKey == "" {
+		p.unusable = errCartoKey
+		return p
+	}
+	p.URL += "?key=" + url.QueryEscape(apiKey)
+	p.keyInQuery = true
+	return p
 }
 
-// CartoLight is Carto's Positron basemap.
-func CartoLight() Provider { return carto("light", "light_all") }
+// CartoLight is CARTO's Positron basemap. It needs an API key, free for small
+// use from https://carto.com/basemaps/apikey: without one CARTO serves blank
+// tiles stamped "API KEY REQUIRED", so an empty apiKey makes every fetch
+// return ErrKeyRequired instead.
+func CartoLight(apiKey string) Provider { return carto("positron", "light_all", apiKey) }
 
-// CartoDark is Carto's Dark Matter basemap.
-func CartoDark() Provider {
-	p := carto("dark", "dark_all")
+// CartoDark is CARTO's Dark Matter basemap. It needs an API key, as CartoLight
+// does.
+func CartoDark(apiKey string) Provider {
+	p := carto("dark-matter", "dark_all", apiKey)
 	p.Placeholder = darkPlaceholder
 	return p
 }

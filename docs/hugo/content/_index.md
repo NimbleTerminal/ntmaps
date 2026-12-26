@@ -15,7 +15,10 @@ Maps in the terminal, for [Bubble Tea](https://github.com/charmbracelet/bubblete
 ## A first look
 
 ```go
-mv := ntmaps.NewWithConfig(ntmaps.Config{Source: tile.CartoLight()})
+mv := ntmaps.NewWithConfig(ntmaps.Config{
+    Source:    tile.OpenStreetMap(),
+    UserAgent: "my-app/1.0 (+https://example.com)",
+})
 defer mv.Close()
 mv.SetLatLng(40.6892, -74.0445, 13) // Statue of Liberty
 ```

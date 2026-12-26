@@ -9,7 +9,7 @@ The example programs live in `examples/`, a separate Go module, so a program tha
 
 | Demo | In the browser | Build | Shows |
 | --- | --- | --- | --- |
-| Map explorer | [open](https://nimbleterminal.github.io/ntmaps/?demo=explorer) | `task build-ex-explorer` | a places list, six base styles, seamarks, routes, geocoding, and a switch between the 2D map and 3D buildings |
+| Map explorer | [open](https://nimbleterminal.github.io/ntmaps/?demo=explorer) | `task build-ex-explorer` | a places list, several base styles, seamarks, routes, geocoding, and a switch between the 2D map and 3D buildings |
 | Simple 2D map | [open](https://nimbleterminal.github.io/ntmaps/?demo=mapview) | `task build-ex-mapview` | the smallest host; also opens archives, OGC services and GeoJSON or GPX files, and writes snapshots |
 | Cartoon Earth globe | [open](https://nimbleterminal.github.io/ntmaps/?demo=globeview) | `task build-ex-globeview` | a flat-colored Earth baked offline, with day and night placed by the sun |
 | 3D Tiles 1.1 | [open](https://nimbleterminal.github.io/ntmaps/?demo=tiles3dview) | `task build-ex-tiles3dview` | an OGC 3D Tiles viewer with draped base maps and terrain |
@@ -17,6 +17,8 @@ The example programs live in `examples/`, a separate Go module, so a program tha
 | City viewer | native only | `task build-ex-cityview3d` | building footprints and heights in 3D, and a baker of `.obj`, `.glb` and 3D Tiles |
 
 Each build lands in `bin/` as `ntmaps-<name>`. Without [Task](https://taskfile.dev), run one from the repository root with `go -C examples run ./mapview`. In every demo `g` switches between glyphs and Kitty pictures and `q` quits. `-medium shm` uses shared-memory transport on a local Kitty or Ghostty.
+
+CARTO's light and dark styles need [a key from CARTO](https://carto.com/basemaps/apikey). Native demos read it from `CARTO_API_KEY` and leave the two styles out without it; the browser gallery never offers them.
 
 ## Map explorer
 

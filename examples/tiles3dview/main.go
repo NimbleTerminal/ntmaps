@@ -218,7 +218,7 @@ func (m *model) stopGroundLoads() {
 }
 
 func (m *model) cycleGroundStyle() tea.Cmd {
-	if !m.groundPlan.ValidGeo || len(tiles3d.Styles) == 0 {
+	if !m.groundPlan.ValidGeo {
 		return nil
 	}
 	m.drapeGen++
@@ -226,9 +226,10 @@ func (m *model) cycleGroundStyle() tea.Cmd {
 		m.drapeCancel()
 		m.drapeCancel = nil
 	}
-	m.styleIdx = (m.styleIdx + 1) % len(tiles3d.Styles)
+	styles := tiles3d.Styles()
+	m.styleIdx = (m.styleIdx + 1) % len(styles)
 	m.showGround = true
-	st := tiles3d.Styles[m.styleIdx]
+	st := styles[m.styleIdx]
 	src := st.Source()
 	bounds := m.groundPlan.Bounds
 	loader := m.tileLoader
@@ -813,7 +814,7 @@ func run() (err error) {
 	geoURLFlag := flag.String("geo-url", demorun.GeoURL(), "NTCloud geo service root (ending in /v1/geo)")
 	tilesetFlag := flag.String("tileset", "", "path or URL to a 3D Tiles 1.1 tileset.json or directory (empty uses bundled Stamford sample)")
 	tilesetIDFlag := flag.String("tileset-id", "", "NTCloud 3D Tileset identifier (<geo-url>/3dtiles/<id>/tileset.json)")
-	groundFlag := flag.String("ground", "", "drape ground imagery under the tileset: none, slate, osm, light, dark, topo, satellite, or usgs")
+	groundFlag := flag.String("ground", "", "drape ground imagery under the tileset: none, slate, osm, light, dark, topo, satellite, or usgs; light and dark need a key in CARTO_API_KEY")
 	pmtilesFlag := flag.String("pmtiles", "", "drape ground tiles from a local PMTiles archive")
 	wmtsFlag := flag.String("wmts", "", "drape ground tiles from a WMTS GetCapabilities URL or RESTful {TileMatrix}/{TileRow}/{TileCol} template")
 	wmtsLayerFlag := flag.String("wmts-layer", "", "optional WMTS layer identifier when -wmts points to GetCapabilities")

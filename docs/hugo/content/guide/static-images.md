@@ -10,7 +10,7 @@ bookToC: false
 
 ```go
 img, err := ntmaps.Render(ctx, ntmaps.RenderOptions{
-    Source: tile.CartoLight(),
+    Source: tile.OpenStreetMap(),
     Lat: 40.7415, Lng: -73.989, Zoom: 15,
     Width: 1024, Height: 512,
     Markers: []ntmaps.Marker{{Lat: 40.7415, Lng: -73.989}},

@@ -138,7 +138,7 @@ func run() error {
 	lat := flag.Float64("lat", 40.7415, "live/file center latitude")
 	lon := flag.Float64("lon", -73.989, "live/file center longitude")
 	radius := flag.Float64("radius", 200, "live/file neighborhood radius in meters (25..500)")
-	groundStyle := flag.String("ground", "", "drape ground imagery under 3D buildings: none, osm, light, dark, topo, satellite, or usgs")
+	groundStyle := flag.String("ground", "", "drape ground imagery under 3D buildings: none, osm, light, dark, topo, satellite, or usgs; light and dark need a key in CARTO_API_KEY")
 	archivePath := flag.String("pmtiles", "", "drape ground tiles from a local PMTiles archive")
 	wmtsURL := flag.String("wmts", "", "drape ground tiles from a WMTS GetCapabilities URL or RESTful {TileMatrix}/{TileRow}/{TileCol} template")
 	wmtsLayer := flag.String("wmts-layer", "", "optional WMTS layer identifier when -wmts points to GetCapabilities")
@@ -394,13 +394,15 @@ func openGroundSource(style, archivePath, wmtsURL, wmtsLayer, ogcURL string) (ti
 	case "osm":
 		return demorun.OpenStreetMap(), "OSM", nop, nil
 	case "light":
-		p := tile.CartoLight()
-		p.UserAgent = demorun.UserAgent
-		return p, "Light", nop, nil
+		if err := demorun.CheckCartoKey(); err != nil {
+			return nil, "", nop, err
+		}
+		return demorun.CartoLight(), "Light", nop, nil
 	case "dark":
-		p := tile.CartoDark()
-		p.UserAgent = demorun.UserAgent
-		return p, "Dark", nop, nil
+		if err := demorun.CheckCartoKey(); err != nil {
+			return nil, "", nop, err
+		}
+		return demorun.CartoDark(), "Dark", nop, nil
 	case "topo":
 		p := tile.OpenTopoMap()
 		p.UserAgent = demorun.UserAgent

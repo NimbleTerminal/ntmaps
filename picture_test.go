@@ -9,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"nimbleterminal.dev/ntmaps/tile"
 	picture "nimbleterminal.dev/ntpicture"
 )
 
@@ -211,5 +212,16 @@ func TestImageIDFailureDoesNotStallPendingFrame(t *testing.T) {
 	drainMap(t, &m, m.presentImage(newSolidImage(color.RGBA{B: 255, A: 255})))
 	if m.pic.Status().Busy || m.pic.Status().Err != nil || m.pic.Status().Presented != m.pic.Status().Generation {
 		t.Fatalf("presentation did not recover: %+v", m.pic.Status())
+	}
+}
+
+// The guide promises that a CARTO source with no key says so where the map
+// would be.
+func TestMapShowsThatItsSourceNeedsAKey(t *testing.T) {
+	m := NewWithConfig(Config{Source: tile.CartoLight(""), DisableDiskCache: true})
+	defer m.Close()
+	drainMap(t, &m, m.SetSize(80, 20))
+	if got := m.View().Content; !strings.Contains(got, "https://carto.com/basemaps/apikey") {
+		t.Errorf("the map does not say where to get a key:\n%s", got)
 	}
 }

@@ -64,7 +64,7 @@ This shows a plain background, because no source is chosen. To see streets, pick
 
 ```go
 mv := ntmaps.NewWithConfig(ntmaps.Config{
-    Source:    tile.CartoLight(), // nimbleterminal.dev/ntmaps/tile
+    Source:    tile.OpenStreetMap(), // nimbleterminal.dev/ntmaps/tile
     UserAgent: "my-app/1.0 (+https://example.com)",
 })
 ```

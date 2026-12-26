@@ -55,7 +55,7 @@ func TestEmptyProviderIsInvalid(t *testing.T) {
 }
 
 func TestBuiltinsAreValidAndHTTPS(t *testing.T) {
-	for _, p := range []Provider{OpenStreetMap(), Wikimedia(), OpenTopoMap(), CartoLight(), CartoDark(), ArcGISWorldImagery()} {
+	for _, p := range []Provider{OpenStreetMap(), Wikimedia(), OpenTopoMap(), CartoLight("key"), CartoDark("key"), ArcGISWorldImagery()} {
 		if !p.Valid() || p.Name == "" || p.Attribution == "" {
 			t.Fatalf("%q: incomplete provider %+v", p.Name, p)
 		}
@@ -63,10 +63,10 @@ func TestBuiltinsAreValidAndHTTPS(t *testing.T) {
 			t.Fatalf("%q: URL %q is not https", p.Name, u)
 		}
 	}
-	if CartoDark().Info().Fill() == DefaultPlaceholder {
+	if CartoDark("key").Info().Fill() == DefaultPlaceholder {
 		t.Fatal("dark style should not use the light placeholder")
 	}
-	if _, _, _, a := CartoDark().Info().Fill().RGBA(); a != 0xffff {
+	if _, _, _, a := CartoDark("key").Info().Fill().RGBA(); a != 0xffff {
 		t.Fatal("placeholder must be opaque")
 	}
 }

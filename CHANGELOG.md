@@ -1,5 +1,37 @@
 # `ntmaps` CHANGELOG
 
+## Unreleased
+
+CARTO's basemaps work again, with an API key. CARTO stopped serving its raster
+tiles without one in September 2026, and answers such requests with blank
+tiles stamped "API KEY REQUIRED".
+
+### Upgrading from v0.9.0
+
+- `tile.CartoLight` and `tile.CartoDark` take the key: `tile.CartoLight(key)`.
+  Get one at <https://carto.com/basemaps/apikey>. With an empty key every fetch
+  returns the new `tile.ErrKeyRequired`, which says where to get one.
+- For a base map with no key, use `tile.OpenStreetMap()`, as the guide now does.
+
+### Libraries
+
+- The CARTO sources use CARTO's current host and attribution. They are now
+  named `carto-positron` and `carto-dark-matter`, so stamped tiles in a disk
+  cache are not shown again.
+- The key stays out of fetch errors, which the map shows on screen, and is not
+  sent to another host by a redirect.
+
+### Examples
+
+- The demos read the key from `CARTO_API_KEY`, and offer the light and dark
+  styles only when it is set. `-ground light` and `-ground dark` say what is
+  missing.
+
+### Documentation
+
+- The tile sources page says which built-in sources need a key, and that
+  Wikimedia serves its own and affiliated sites only.
+
 ## v0.9.0 (2026-12-22)
 
 World building tiles now credit exactly the sources of the buildings they

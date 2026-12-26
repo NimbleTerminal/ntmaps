@@ -36,25 +36,38 @@ import (
 var flatironArchive []byte
 
 // styles are the base maps the s key cycles through.
-var styles = []struct {
+var styles = mapStyles()
+
+type mapStyle struct {
 	name string
 	src  func() tile.Source
-}{
-	{"OSM", func() tile.Source { p := tile.OpenStreetMap(); p.UserAgent = demorun.UserAgent; return p }},
-	{"Light", func() tile.Source { p := tile.CartoLight(); p.UserAgent = demorun.UserAgent; return p }},
-	{"Dark", func() tile.Source { p := tile.CartoDark(); p.UserAgent = demorun.UserAgent; return p }},
-	{"Topo", func() tile.Source { p := tile.OpenTopoMap(); p.UserAgent = demorun.UserAgent; return p }},
-	{"Satellite", func() tile.Source { p := tile.ArcGISWorldImagery(); p.UserAgent = demorun.UserAgent; return p }},
-	{"USGS WMTS", func() tile.Source {
-		return tile.FirstOf(tile.WMTS{
-			Name:        "usgs-imagery-wmts",
-			URL:         "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/WMTS/tile/1.0.0/USGSImageryOnly/default/GoogleMapsCompatible/{TileMatrix}/{TileRow}/{TileCol}",
-			Layer:       "USGSImageryOnly",
-			Attribution: "USGS The National Map (3DEP / NAIP, Public Domain)",
-			MaxZoom:     16,
-			UserAgent:   demorun.UserAgent,
-		}, func() tile.Provider { p := tile.ArcGISWorldImagery(); p.UserAgent = demorun.UserAgent; return p }())
-	}},
+}
+
+// mapStyles leaves out CARTO's two styles when there is no key for them.
+func mapStyles() []mapStyle {
+	all := []mapStyle{
+		{"OSM", func() tile.Source { p := tile.OpenStreetMap(); p.UserAgent = demorun.UserAgent; return p }},
+	}
+	if demorun.CartoKey() != "" {
+		all = append(all,
+			mapStyle{"Light", func() tile.Source { return demorun.CartoLight() }},
+			mapStyle{"Dark", func() tile.Source { return demorun.CartoDark() }},
+		)
+	}
+	return append(all,
+		mapStyle{"Topo", func() tile.Source { p := tile.OpenTopoMap(); p.UserAgent = demorun.UserAgent; return p }},
+		mapStyle{"Satellite", func() tile.Source { p := tile.ArcGISWorldImagery(); p.UserAgent = demorun.UserAgent; return p }},
+		mapStyle{"USGS WMTS", func() tile.Source {
+			return tile.FirstOf(tile.WMTS{
+				Name:        "usgs-imagery-wmts",
+				URL:         "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/WMTS/tile/1.0.0/USGSImageryOnly/default/GoogleMapsCompatible/{TileMatrix}/{TileRow}/{TileCol}",
+				Layer:       "USGSImageryOnly",
+				Attribution: "USGS The National Map (3DEP / NAIP, Public Domain)",
+				MaxZoom:     16,
+				UserAgent:   demorun.UserAgent,
+			}, func() tile.Provider { p := tile.ArcGISWorldImagery(); p.UserAgent = demorun.UserAgent; return p }())
+		}},
+	)
 }
 
 // routes are paths drawn for some places: a walk around Flatiron, the

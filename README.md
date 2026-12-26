@@ -101,7 +101,7 @@ go install nimbleterminal.dev/ntmaps/cmd/ntmaps-georef@latest
 | Program | Purpose |
 | --- | --- |
 | `mapview` | Minimal 2D map host; also opens PMTiles archives, OGC services and GeoJSON or GPX files, and writes snapshots |
-| `explorer` | Places browser with six base styles, routes, geocoding, and a switch between the 2D map and 3D buildings |
+| `explorer` | Places browser with several base styles, routes, geocoding, and a switch between the 2D map and 3D buildings |
 | `globeview` | A cartoon Earth on a globe, baked offline: day and night placed by the sun, city lights on the night side |
 | `cityview3d` | 3D building viewer and headless `.obj` / `.glb` / OGC 3D Tiles 1.1 baker |
 | `tiles3dview` | OGC 3D Tiles 1.1 viewer with draped base maps and terrain |

@@ -34,25 +34,39 @@ type GroundStyle struct {
 	Source func() tile.Source
 }
 
-// Styles lists the basemaps cycled by S in tiles3dview.
-var Styles = []GroundStyle{
-	{"OSM", func() tile.Source { return demorun.OpenStreetMap() }},
-	{"Light", func() tile.Source { p := tile.CartoLight(); p.UserAgent = demorun.UserAgent; return p }},
-	{"Dark", func() tile.Source { p := tile.CartoDark(); p.UserAgent = demorun.UserAgent; return p }},
-	{"Topo", func() tile.Source { p := tile.OpenTopoMap(); p.UserAgent = demorun.UserAgent; return p }},
-	{"Satellite", func() tile.Source { p := tile.ArcGISWorldImagery(); p.UserAgent = demorun.UserAgent; return p }},
-	{"USGS WMTS", func() tile.Source {
-		fallback := tile.ArcGISWorldImagery()
-		fallback.UserAgent = demorun.UserAgent
-		return tile.FirstOf(tile.WMTS{
-			Name:        "usgs-imagery-wmts",
-			URL:         "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/WMTS/tile/1.0.0/USGSImageryOnly/default/GoogleMapsCompatible/{TileMatrix}/{TileRow}/{TileCol}",
-			Layer:       "USGSImageryOnly",
-			Attribution: "USGS The National Map (3DEP / NAIP, Public Domain)",
-			MaxZoom:     16,
-			UserAgent:   demorun.UserAgent,
-		}, fallback)
-	}},
+// Styles lists the basemaps cycled by S in tiles3dview. It leaves out CARTO's
+// two styles when there is no key for them.
+func Styles() []GroundStyle {
+	all := []GroundStyle{
+		{"OSM", func() tile.Source { return demorun.OpenStreetMap() }},
+	}
+	if demorun.CartoKey() != "" {
+		all = append(all,
+			GroundStyle{"Light", func() tile.Source { return demorun.CartoLight() }},
+			GroundStyle{"Dark", func() tile.Source { return demorun.CartoDark() }},
+		)
+	}
+	return append(all,
+		GroundStyle{"Topo", func() tile.Source { p := tile.OpenTopoMap(); p.UserAgent = demorun.UserAgent; return p }},
+		GroundStyle{"Satellite", func() tile.Source { p := tile.ArcGISWorldImagery(); p.UserAgent = demorun.UserAgent; return p }},
+		GroundStyle{"USGS WMTS", func() tile.Source {
+			fallback := tile.ArcGISWorldImagery()
+			fallback.UserAgent = demorun.UserAgent
+			return tile.FirstOf(tile.WMTS{
+				Name:        "usgs-imagery-wmts",
+				URL:         "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/WMTS/tile/1.0.0/USGSImageryOnly/default/GoogleMapsCompatible/{TileMatrix}/{TileRow}/{TileCol}",
+				Layer:       "USGSImageryOnly",
+				Attribution: "USGS The National Map (3DEP / NAIP, Public Domain)",
+				MaxZoom:     16,
+				UserAgent:   demorun.UserAgent,
+			}, fallback)
+		}},
+	)
+}
+
+// groundStyleNames maps the -ground values to the names in Styles.
+var groundStyleNames = map[string]string{
+	"osm": "OSM", "light": "Light", "dark": "Dark", "topo": "Topo", "satellite": "Satellite", "usgs": "USGS WMTS",
 }
 
 // GroundPlan describes where the ground/DEM mesh sits beneath a 3D Tileset in
@@ -495,19 +509,15 @@ func OpenGroundSource(style, archivePath, wmtsURL, wmtsLayer, ogcURL string) (sr
 	switch sLower {
 	case "", "slate":
 		return nil, "slate", true, -1, nop, nil
-	case "osm":
-		return Styles[0].Source(), Styles[0].Name, true, 0, nop, nil
-	case "light":
-		return Styles[1].Source(), Styles[1].Name, true, 1, nop, nil
-	case "dark":
-		return Styles[2].Source(), Styles[2].Name, true, 2, nop, nil
-	case "topo":
-		return Styles[3].Source(), Styles[3].Name, true, 3, nop, nil
-	case "satellite":
-		return Styles[4].Source(), Styles[4].Name, true, 4, nop, nil
-	case "usgs":
-		return Styles[5].Source(), Styles[5].Name, true, 5, nop, nil
-	default:
-		return nil, "", false, -1, nop, fmt.Errorf("ground must be none, slate, osm, light, dark, topo, satellite, or usgs")
+	case "light", "dark":
+		if err := demorun.CheckCartoKey(); err != nil {
+			return nil, "", false, -1, nop, err
+		}
 	}
+	for i, st := range Styles() {
+		if st.Name == groundStyleNames[sLower] {
+			return st.Source(), st.Name, true, i, nop, nil
+		}
+	}
+	return nil, "", false, -1, nop, fmt.Errorf("ground must be none, slate, osm, light, dark, topo, satellite, or usgs")
 }

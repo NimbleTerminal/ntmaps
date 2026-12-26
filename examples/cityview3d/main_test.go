@@ -1,8 +1,10 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"nimbleterminal.dev/ntmaps/city"
@@ -33,6 +35,15 @@ func TestOpenGroundSourceSelectionAndValidation(t *testing.T) {
 	}
 	cleanup()
 
+	t.Setenv("CARTO_API_KEY", "")
+	for _, style := range []string{"light", "dark"} {
+		_, _, cleanup, err := openGroundSource(style, "", "", "", "")
+		cleanup()
+		if !errors.Is(err, tile.ErrKeyRequired) || !strings.Contains(err.Error(), "CARTO_API_KEY") {
+			t.Fatalf("-ground %s without a key: %v, want ErrKeyRequired naming CARTO_API_KEY", style, err)
+		}
+	}
+	t.Setenv("CARTO_API_KEY", "k")
 	for _, style := range []string{"osm", "light", "dark", "topo", "satellite", "usgs"} {
 		src, label, cleanup, err := openGroundSource(style, "", "", "", "")
 		if err != nil || src == nil || label == "" {

@@ -274,6 +274,23 @@ func TestOfflineBundledGroundDrapeAndStyleControls(t *testing.T) {
 	}
 }
 
+func TestMapStylesOfferCartoOnlyWithAKey(t *testing.T) {
+	names := func(key string) string {
+		t.Setenv("CARTO_API_KEY", key)
+		var all []string
+		for _, s := range mapStyles() {
+			all = append(all, s.name)
+		}
+		return strings.Join(all, ",")
+	}
+	if got, want := names(""), "OSM,Topo,Satellite,USGS WMTS"; got != want {
+		t.Errorf("styles without a key = %s, want %s", got, want)
+	}
+	if got, want := names("k"), "OSM,Light,Dark,Topo,Satellite,USGS WMTS"; got != want {
+		t.Errorf("styles with a key = %s, want %s", got, want)
+	}
+}
+
 func TestOfflineBundledStamfordLoadsIn3D(t *testing.T) {
 	m := fixture(t)
 	m.list.Select(1)
