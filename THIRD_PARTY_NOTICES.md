@@ -63,7 +63,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## charm.land/bubbletea/v2 v2.4.1
+## charm.land/bubbletea/v2 v2.4.2
 
 ```
 MIT License
@@ -89,7 +89,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## charm.land/lipgloss/v2 v2.1.1
+## charm.land/lipgloss/v2 v2.1.2
 
 ```
 MIT License
@@ -257,7 +257,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## github.com/charmbracelet/ultraviolet v0.0.0-20261216112014-4a8c41abade1
+## github.com/charmbracelet/ultraviolet v0.0.0-20261229074204-f495e02b24d4
 
 ```
 MIT License
@@ -283,7 +283,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## github.com/charmbracelet/x/ansi v0.12.2
+## github.com/charmbracelet/x/ansi v0.12.4
 
 ```
 MIT License
@@ -1513,7 +1513,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-## nimbleterminal.dev/booba v0.15.0
+## nimbleterminal.dev/booba v0.16.1
 
 ```
 MIT License
@@ -1609,7 +1609,7 @@ them from the pinned modules with `task notices`. Generated runtime assets retai
 their upstream licenses.
 ```
 
-## nimbleterminal.dev/ntgpuimage v0.7.0
+## nimbleterminal.dev/ntgpuimage v0.8.0
 
 ```
 MIT License
@@ -1635,7 +1635,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## nimbleterminal.dev/ntpicture v0.3.2
+## nimbleterminal.dev/ntpicture v0.4.0
 
 ```
 MIT License

@@ -1,17 +1,17 @@
 module nimbleterminal.dev/ntmaps
 
-go 1.26.8
+go 1.27.0
 
 require (
 	charm.land/bubbles/v2 v2.2.2
-	charm.land/bubbletea/v2 v2.4.1
-	charm.land/lipgloss/v2 v2.1.1
+	charm.land/bubbletea/v2 v2.4.2
+	charm.land/lipgloss/v2 v2.1.2
 	github.com/charmbracelet/harmonica v0.2.0
-	github.com/charmbracelet/ultraviolet v0.0.0-20261216112014-4a8c41abade1
-	github.com/charmbracelet/x/ansi v0.12.2
+	github.com/charmbracelet/ultraviolet v0.0.0-20261229074204-f495e02b24d4
+	github.com/charmbracelet/x/ansi v0.12.4
 	github.com/gen2brain/webp v0.6.4
 	golang.org/x/image v0.49.0
-	nimbleterminal.dev/ntpicture v0.3.2
+	nimbleterminal.dev/ntpicture v0.4.0
 )
 
 require (

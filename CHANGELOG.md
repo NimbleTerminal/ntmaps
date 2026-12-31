@@ -32,6 +32,12 @@ tiles stamped "API KEY REQUIRED".
 - The tile sources page says which built-in sources need a key, and that
   Wikimedia serves its own and affiliated sites only.
 
+### Requirements and dependencies
+
+- The library requires Go 1.27, up from 1.26.8.
+- ntpicture v0.4.0, Bubble Tea v2.4.2 and Lip Gloss v2.1.2. The examples also
+  use Booba v0.16.1.
+
 ## v0.9.0 (2026-12-22)
 
 World building tiles now credit exactly the sources of the buildings they
