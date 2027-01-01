@@ -59,13 +59,11 @@ The guide's pictures are not copies: `hugo.toml` mounts the ones the examples an
 
 ## Releases
 
-On `main`, give the release a dated heading in `CHANGELOG.md`, such as
-`## v0.7.0 (2026-12-15)`. Preview the GitHub Release body with
-`python3 scripts/release-notes.py v0.7.0`, substituting the new version.
-Commit the notes and push `main` before pushing the matching `vX.Y.Z` tag.
+A release is a tag. There is no GitHub release: nothing downloads files from one, and the notes are in
+`CHANGELOG.md`.
 
-The tag push runs the full CI workflow on the tagged commit. Once it passes,
-the Release workflow checks that the commit is on `main` and publishes the
-matching changelog entry as a GitHub Release. A missing, duplicate, undated,
-or empty entry stops publication. The Go module proxy serves the tag
-independently. Pages publishes the guide and gallery from `main`.
+1. On `main`, give the release a dated heading in `CHANGELOG.md`, such as `## v0.7.0 (2026-12-15)`.
+2. Run `task ci`, commit, push `main`, and wait for CI to pass.
+3. Tag that commit `vX.Y.Z` and push the tag. The Go module proxy serves it from there.
+
+Pages publishes the guide and gallery from `main`.

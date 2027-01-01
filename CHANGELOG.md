@@ -34,6 +34,8 @@ tiles stamped "API KEY REQUIRED".
 
 ### Requirements and dependencies
 
+- Releases are Git tags only. The notes are here, with no GitHub release to
+  repeat them.
 - The library requires Go 1.27, up from 1.26.8.
 - ntpicture v0.4.0, Bubble Tea v2.4.2 and Lip Gloss v2.1.2. The examples also
   use Booba v0.16.1.
