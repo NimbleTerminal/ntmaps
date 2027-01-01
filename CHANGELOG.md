@@ -1,6 +1,6 @@
 # `ntmaps` CHANGELOG
 
-## Unreleased
+## v0.10.0 (2027-01-01)
 
 CARTO's basemaps work again, with an API key. CARTO stopped serving its raster
 tiles without one in September 2026, and answers such requests with blank
