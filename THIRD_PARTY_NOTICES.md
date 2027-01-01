@@ -115,7 +115,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## github.com/NimbleMarkets/ntcharts3d v0.6.1
+## github.com/NimbleMarkets/ntcharts3d v0.7.0
 
 ```
 MIT License
@@ -794,7 +794,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## github.com/gogpu/naga v0.22.11
+## github.com/gogpu/naga v0.22.12
 
 ```
 MIT License
@@ -1547,7 +1547,7 @@ The following files are under their respective licenses:
   * ./etc/booba.png remains **All Rights Reserved** by Neomantra Corp.  You may use it only in unmodified form and only as part of this project (e.g., in forks or distributions of the project).  You may **not** extract it for unrelated use, modify it, or redistribute it separately without explicit permission.
 ```
 
-## nimbleterminal.dev/nt3d v0.16.2
+## nimbleterminal.dev/nt3d v0.17.0
 
 ```
 MIT License
@@ -1573,7 +1573,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## nimbleterminal.dev/ntcanvas v0.3.1
+## nimbleterminal.dev/ntcanvas v0.4.0
 
 ```
 MIT License

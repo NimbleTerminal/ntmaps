@@ -1,7 +1,7 @@
 # NimbleTerminal migration notes
 
-This repository uses published ntpicture v0.3.1, ntcharts3d v0.5.0, nt3d v0.15.0,
-and booba v0.14.0. No sibling checkout replacements are required.
+This repository uses published ntpicture v0.4.0, ntcharts3d v0.7.0, nt3d v0.17.0,
+and booba v0.16.1. No sibling checkout replacements are required.
 
 ## ntpicture Picture migration (ntmaps v0.5.0)
 

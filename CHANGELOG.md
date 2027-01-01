@@ -38,7 +38,7 @@ tiles stamped "API KEY REQUIRED".
   repeat them.
 - The library requires Go 1.27, up from 1.26.8.
 - ntpicture v0.4.0, Bubble Tea v2.4.2 and Lip Gloss v2.1.2. The examples also
-  use Booba v0.16.1.
+  use nt3d v0.17.0, ntcharts3d v0.7.0 and Booba v0.16.1.
 
 ## v0.9.0 (2026-12-22)
 
