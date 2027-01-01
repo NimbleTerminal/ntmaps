@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	chart "github.com/NimbleMarkets/ntcharts3d"
@@ -137,19 +138,23 @@ func TestMouseControlsOnlyVisibleChart(t *testing.T) {
 	lat, lon := m.source.Center()
 	zoom := m.source.Zoom()
 	camera := m.chart.Camera()
-	for _, button := range []tea.MouseButton{tea.MouseWheelLeft, tea.MouseWheelRight} {
-		m.Update(tea.MouseWheelMsg{X: 20, Y: 10, Button: button})
-		if m.chart.Camera() != camera {
-			t.Fatal("horizontal wheel changed camera")
-		}
+	// The chart learns where it is on screen in the background, after View, and
+	// ignores the mouse until then.
+	for deadline := time.Now().Add(10 * time.Second); m.chart.Camera() == camera && time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		m.Update(tea.MouseWheelMsg{X: 20, Y: 10, Button: tea.MouseWheelUp})
 	}
-	m.Update(tea.MouseWheelMsg{X: 20, Y: 10, Button: tea.MouseWheelUp})
 	if m.chart.Camera().Distance >= camera.Distance {
 		t.Fatal("wheel up did not move camera closer")
 	}
 	m.Update(tea.MouseWheelMsg{X: 20, Y: 10, Button: tea.MouseWheelDown})
 	if m.chart.Camera().Distance != camera.Distance {
 		t.Fatal("wheel down did not restore distance")
+	}
+	for _, button := range []tea.MouseButton{tea.MouseWheelLeft, tea.MouseWheelRight} {
+		m.Update(tea.MouseWheelMsg{X: 20, Y: 10, Button: button})
+		if m.chart.Camera() != camera {
+			t.Fatal("horizontal wheel changed camera")
+		}
 	}
 	m.Update(tea.MouseClickMsg{X: 20, Y: 10, Button: tea.MouseLeft})
 	m.Update(tea.MouseMotionMsg{X: 24, Y: 12, Button: tea.MouseLeft})

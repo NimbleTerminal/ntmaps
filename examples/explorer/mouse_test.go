@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -22,6 +23,21 @@ func wheelAt(p image.Point, button tea.MouseButton) tea.MouseWheelMsg {
 }
 func middle(r image.Rectangle) image.Point { return image.Pt((r.Min.X+r.Max.X)/2, (r.Min.Y+r.Max.Y)/2) }
 
+// viewCity draws the city and waits for its chart to follow the mouse. The chart
+// learns where it is on screen in the background, and ignores the mouse until then.
+func viewCity(t *testing.T, m *model) {
+	t.Helper()
+	m.View()
+	before := m.cityPane.Chart.Camera()
+	for deadline := time.Now().Add(10 * time.Second); m.cityPane.Chart.Camera() == before; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("city chart never followed the mouse")
+		}
+		m.Update(wheelAt(middle(m.cityPlotRect()), tea.MouseWheelUp))
+	}
+	m.cityPane.Chart.SetCamera(before)
+}
+
 func TestExplorerEnablesMouseReporting(t *testing.T) {
 	m := fixture(t)
 	if m.View().MouseMode != tea.MouseModeAllMotion {
@@ -38,7 +54,7 @@ func TestCityMouseCoordinatesAndCapture(t *testing.T) {
 			m := fixture(t)
 			m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
 			enterCity(t, m)
-			m.View()
+			viewCity(t, m)
 			p := middle(m.cityPlotRect())
 			before := m.cityPane.Chart.Camera()
 			m.Update(wheelAt(p, tea.MouseWheelUp))
@@ -73,7 +89,7 @@ func TestCityMouseCoordinatesAndCapture(t *testing.T) {
 func TestCityShiftDragAndModeSwitchRelease(t *testing.T) {
 	m := fixture(t)
 	enterCity(t, m)
-	m.View()
+	viewCity(t, m)
 	p := middle(m.cityPlotRect())
 	before := m.cityPane.Chart.Camera()
 	m.Update(clickAt(p))
@@ -137,6 +153,9 @@ func TestSidebarMouseSelectsWithoutPanningMap(t *testing.T) {
 	}
 	m.View()
 	z := m.zones.Get(m.itemZone(0))
+	for deadline := time.Now().Add(10 * time.Second); z.IsZero() && time.Now().Before(deadline); z = m.zones.Get(m.itemZone(0)) {
+		time.Sleep(time.Millisecond) // zones are recorded in the background
+	}
 	if z.IsZero() {
 		t.Fatal("list item has no mouse zone")
 	}
